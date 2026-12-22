@@ -24,6 +24,17 @@ def test_reply_logged_on_three_lines_counts_once():
     assert replies[0]["tokens"] == [10, 400, 600, 5000, 50]
 
 
+def test_lines_of_one_reply_are_grouped_by_message_id_not_line_id():
+    replies, _, _ = build.parse([SENT, reply(uuid="u1"), reply(at="03.000", uuid="u2"), reply(uuid="u3")])
+    assert len(replies) == 1 and replies[0]["lines"] == 3
+
+
+def test_uncached_cost_adds_cache_reads_back_at_input_price():
+    usage = {"input_tokens": 1_000_000, "cache_creation_input_tokens": 0, "output_tokens": 1_000_000,
+             "cache_read_input_tokens": 1_000_000}
+    assert build.summarise(*build.parse([reply(usage=usage)]))["uncached_usd"] == 28
+
+
 def test_latency_runs_from_request_to_last_line():
     assert build.parse([SENT, reply(at="02.000"), reply()])[0][0]["latency"] == 2.5
 
@@ -67,6 +78,13 @@ def test_tool_errors_are_matched_to_their_tool():
         {"type": "tool_result", "tool_use_id": "t2"}]}}
     data = build.summarise(*build.parse([use, done, {"type": "user", "message": {"content": "hi"}}]))
     assert {t["tool"]: t["errors"] for t in data["tools"]} == {"Bash": 1, "Connected tools": 0}
+
+
+def test_tool_result_with_no_matching_call_is_ignored():
+    done = {"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "ghost", "is_error": True}]}}
+    data = build.summarise(*build.parse([reply(), done]))
+    assert (data["tool_calls"], data["tool_errors"]) == (0, 0)
 
 
 def test_percentile_is_nearest_rank():
