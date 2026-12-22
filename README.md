@@ -20,8 +20,8 @@ I pay a flat subscription, so the dollars are what the same work would have cost
 
 Two things I did not expect:
 
-- Writing to the cache costs more than the answers do. Output tokens are a minority of the money.
-- PowerShell calls failed about 38% of the time (n = 42) against 5.4% for Bash (n = 1,040).
+- Writing to the cache cost $50.55. The answers themselves cost $18.59.
+- PowerShell calls failed 38.1% of the time (n = 42) against 5.4% for Bash (n = 1,040).
 
 ## Run it
 
