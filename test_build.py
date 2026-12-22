@@ -1,0 +1,100 @@
+import json
+
+import pytest
+
+import build
+from check_cost import compare
+
+
+def reply(mid="m1", at="04.000", ref="r1", model="claude-opus-5-5", usage=None, **extra):
+    usage = usage or {"input_tokens": 10, "cache_creation_input_tokens": 1000, "output_tokens": 50,
+                      "cache_read_input_tokens": 5000, "cache_creation": {"ephemeral_1h_input_tokens": 600}}
+    return {"type": "assistant", "timestamp": f"2026-12-20T04:00:{at}Z", "requestRef": ref, "sessionId": "s1",
+            "message": {"id": mid, "model": model, "usage": usage, "content": extra.pop("content", [])}, **extra}
+
+
+SENT = {"type": "api-request", "id": "r1", "timestamp": "2026-12-20T04:00:01.500Z"}
+
+
+def test_reply_logged_on_three_lines_counts_once():
+    replies, _, _ = build.parse([SENT, reply(at="02.000"), reply(at="03.000"), reply()])
+    assert len(replies) == 1
+    assert replies[0]["lines"] == 3
+    assert replies[0]["tokens"] == [10, 400, 600, 5000, 50]
+
+
+def test_latency_runs_from_request_to_last_line():
+    assert build.parse([SENT, reply(at="02.000"), reply()])[0][0]["latency"] == 2.5
+
+
+def test_latency_is_missing_not_zero_without_a_request():
+    assert build.parse([reply()])[0][0]["latency"] is None
+
+
+def test_cost_uses_the_five_prices():
+    million = [1_000_000] * 5
+    assert build.cost("opus-5-5", million) == [4, 5, 8, 0.20, 20]
+
+
+def test_haiku_price_steps_up_over_100k_prompt():
+    assert build.cost("haiku-5-5", [100_000, 0, 0, 0, 0])[0] == pytest.approx(0.01)
+    assert build.cost("haiku-5-5", [60_000, 0, 0, 40_001, 0])[0] == pytest.approx(0.03)
+
+
+def test_known_session_matches_claude_codes_own_total():
+    """Real numbers from one session: $0.196958 for these tokens."""
+    usage = {"input_tokens": 2, "output_tokens": 786, "cache_read_input_tokens": 24788,
+             "cache_creation_input_tokens": 22034, "cache_creation": {"ephemeral_1h_input_tokens": 22034}}
+    theirs = {"type": "cost-state", "sessionId": "s1", "modelUsage": {"claude-opus-5-5[1m]": {
+        "inputTokens": 2, "outputTokens": 786, "cacheReadInputTokens": 24788,
+        "cacheCreationInputTokens": 22034, "costUSD": 0.1969576}}}
+    [(tokens, ours, their_tokens, cost)] = compare([reply(usage=usage), theirs])
+    assert tokens == their_tokens
+    assert ours == pytest.approx(cost)
+
+
+def test_unknown_model_is_reported_not_priced_at_zero():
+    data = build.summarise(*build.parse([reply(model="claude-new-9")]))
+    assert data["unpriced"] == 1
+
+
+def test_tool_errors_are_matched_to_their_tool():
+    use = reply(content=[{"type": "tool_use", "id": "t1", "name": "Bash"},
+                         {"type": "tool_use", "id": "t2", "name": "mcp__private__thing"}])
+    done = {"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t1", "is_error": True},
+        {"type": "tool_result", "tool_use_id": "t2"}]}}
+    data = build.summarise(*build.parse([use, done, {"type": "user", "message": {"content": "hi"}}]))
+    assert {t["tool"]: t["errors"] for t in data["tools"]} == {"Bash": 1, "Connected tools": 0}
+
+
+def test_percentile_is_nearest_rank():
+    assert build.percentile(range(1, 101), 0.95) == 95
+    assert build.percentile([7], 0.95) == 7
+    assert build.percentile([], 0.5) is None
+
+
+def test_broken_lines_are_skipped(tmp_path):
+    (tmp_path / "a.jsonl").write_text(json.dumps(SENT) + '\n[1]\n{"half', encoding="utf-8")
+    assert list(build.read_logs(tmp_path)) == [SENT]
+
+
+@pytest.mark.parametrize("leak", ["C:\\Users\\me", "/home/me/app", "a@b.co", "please fix my login page",
+                                  "0c0ce7cd-1b7a-4ab6-9c39-8a7a1c5d0000"])
+def test_private_text_stops_the_build(leak):
+    with pytest.raises(ValueError):
+        build.check_scrubbed({"daily": [{"model": leak}]})
+
+
+def test_empty_folder_says_so(tmp_path):
+    with pytest.raises(SystemExit, match="No Claude replies"):
+        build.summarise(*build.parse(build.read_logs(tmp_path)))
+
+
+def test_page_and_csv_are_written(tmp_path):
+    use = reply(content=[{"type": "tool_use", "id": "t1", "name": "Bash"}])
+    done = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}}
+    build.write(build.summarise(*build.parse([SENT, use, done])), tmp_path)
+    page = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert "/*DATA*/null" not in page and '"replies": 1' in page
+    assert (tmp_path / "data" / "daily.csv").read_text().startswith("day,model,replies")
