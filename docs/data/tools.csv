@@ -1,0 +1,19 @@
+tool,calls,errors,error_rate
+Bash,1040,56,0.0538
+Read,317,3,0.0095
+Connected tools,156,9,0.0577
+Edit,94,2,0.0213
+Write,54,1,0.0185
+Grep,49,0,0.0
+PowerShell,42,16,0.381
+WebFetch,41,0,0.0
+Skill,35,0,0.0
+Agent,30,0,0.0
+ToolSearch,20,0,0.0
+SubagentHandback,19,0,0.0
+WebSearch,16,0,0.0
+RemoteTrigger,12,0,0.0
+TaskStop,6,0,0.0
+AskUserQuestion,5,1,0.2
+Glob,3,0,0.0
+ReadNotifications,1,0,0.0

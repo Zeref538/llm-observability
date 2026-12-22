@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM usage: cost, speed and failures</title>
+<meta name="description" content="What my coding assistant calls cost at list price, how long they take and how often they fail, measured from local logs.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%231d4ed8' d='M1 9h4v6H1zM6 5h4v10H6zM11 1h4v14h-4z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><a href="https://johnandrei.vercel.app">zeref.</a> / llm-observability</div>
+<main>
+  <h1 id="title"></h1>
+  <p class="lede" id="lede"></p>
+  <div class="tiles" id="tiles"></div>
+  <div class="grid">
+    <section class="wide" id="daily"><h2>Cost per day</h2><p class="note">US dollars at API list price. I pay a flat subscription, so this is what the same work would have cost on the API.</p></section>
+    <section id="split"><h2>Where the money goes</h2><p class="note">Each kind of token has its own price.</p></section>
+    <section id="models"><h2>Cost by model</h2><p class="note">Replies counted once each.</p></section>
+    <section id="speed"><h2>Wait per reply, by model</h2><p class="note">Filled dot: half of replies are faster (p50). Open dot: 95% are faster (p95).</p></section>
+    <section id="hist"><h2>How long replies take</h2><p class="note">Seconds from request sent to last piece received.</p></section>
+    <section class="wide" id="tools"><h2>Tool calls that failed</h2><p class="note">Share of calls that came back as an error, for tools used at least 20 times. Includes failing test runs and calls stopped by a safety rule.</p></section>
+  </div>
+</main>
+<footer>
+  <p>Totals only. Prompts, file paths, project names and session ids never leave my machine. <a href="https://github.com/Zeref538/llm-observability">Code and method</a> · Data: <a href="data/daily.csv">daily</a>, <a href="data/models.csv">models</a>, <a href="data/tools.csv">tools</a>, <a href="data/latency.csv">latency</a> (CSV)</p>
+</footer>
+<div id="tip" aria-hidden="true"></div>
+<script src="charts.js"></script>
+<script>
+const D = {"total": {"replies": 1619, "input": 3378, "write_5m": 2274381, "write_1h": 5761443, "cache_read": 167356391, "output": 1165880, "cost_usd": 99.1538, "timed": 1484, "p50_s": 3.819, "p95_s": 17.314}, "log_lines": 3679, "line_sum_tokens": 408266085, "uncached_usd": 641.79, "unpriced": 0, "api_errors": 0, "tool_calls": 1940, "tool_errors": 88, "daily": [{"day": "2026-12-20", "model": "haiku-4-5", "replies": 9, "input": 76, "write_5m": 36008, "write_1h": 0, "cache_read": 122093, "output": 7459, "cost_usd": 0.0946, "timed": 0, "p50_s": null, "p95_s": null}, {"day": "2026-12-20", "model": "haiku-5-5", "replies": 15, "input": 34, "write_5m": 302898, "write_1h": 0, "cache_read": 246564, "output": 25630, "cost_usd": 0.0531, "timed": 15, "p50_s": 3.394, "p95_s": 34.031}, {"day": "2026-12-20", "model": "opus-5-5", "replies": 708, "input": 1450, "write_5m": 49473, "write_1h": 2849604, "cache_read": 78237903, "output": 402666, "cost_usd": 46.7509, "timed": 618, "p50_s": 3.714, "p95_s": 15.023}, {"day": "2026-12-20", "model": "sonnet-5", "replies": 36, "input": 72, "write_5m": 42016, "write_1h": 147764, "cache_read": 1776100, "output": 15446, "cost_usd": 1.2059, "timed": 0, "p50_s": null, "p95_s": null}, {"day": "2026-12-20", "model": "sonnet-5-5", "replies": 75, "input": 150, "write_5m": 640849, "write_1h": 0, "cache_read": 4270277, "output": 67452, "cost_usd": 2.704, "timed": 75, "p50_s": 4.272, "p95_s": 18.967}, {"day": "2026-12-21", "model": "opus-5-5", "replies": 194, "input": 394, "write_5m": 0, "write_1h": 772750, "cache_read": 22661067, "output": 107332, "cost_usd": 12.8624, "timed": 194, "p50_s": 3.691, "p95_s": 12.141}, {"day": "2026-12-21", "model": "sonnet-5-5", "replies": 324, "input": 668, "write_5m": 1203137, "write_1h": 0, "cache_read": 29799987, "output": 328543, "cost_usd": 9.2746, "timed": 324, "p50_s": 3.885, "p95_s": 26.653}, {"day": "2026-12-22", "model": "opus-5-5", "replies": 194, "input": 396, "write_5m": 0, "write_1h": 637193, "cache_read": 23530345, "output": 102730, "cost_usd": 11.8598, "timed": 194, "p50_s": 3.343, "p95_s": 11.913}, {"day": "2026-12-22", "model": "opus-5-6", "replies": 64, "input": 138, "write_5m": 0, "write_1h": 1354132, "cache_read": 6712055, "output": 108622, "cost_usd": 14.3485, "timed": 64, "p50_s": 7.837, "p95_s": 46.358}], "models": [{"model": "opus-5-5", "replies": 1096, "input": 2240, "write_5m": 49473, "write_1h": 4259547, "cache_read": 124429315, "output": 612728, "cost_usd": 71.4731, "timed": 1006, "p50_s": 3.602, "p95_s": 14.361}, {"model": "opus-5-6", "replies": 64, "input": 138, "write_5m": 0, "write_1h": 1354132, "cache_read": 6712055, "output": 108622, "cost_usd": 14.3485, "timed": 64, "p50_s": 7.837, "p95_s": 46.358}, {"model": "sonnet-5-5", "replies": 399, "input": 818, "write_5m": 1843986, "write_1h": 0, "cache_read": 34070264, "output": 395995, "cost_usd": 11.9786, "timed": 399, "p50_s": 3.956, "p95_s": 21.167}, {"model": "sonnet-5", "replies": 36, "input": 72, "write_5m": 42016, "write_1h": 147764, "cache_read": 1776100, "output": 15446, "cost_usd": 1.2059, "timed": 0, "p50_s": null, "p95_s": null}, {"model": "haiku-4-5", "replies": 9, "input": 76, "write_5m": 36008, "write_1h": 0, "cache_read": 122093, "output": 7459, "cost_usd": 0.0946, "timed": 0, "p50_s": null, "p95_s": null}, {"model": "haiku-5-5", "replies": 15, "input": 34, "write_5m": 302898, "write_1h": 0, "cache_read": 246564, "output": 25630, "cost_usd": 0.0531, "timed": 15, "p50_s": 3.394, "p95_s": 34.031}], "source": [{"source": "main chat", "replies": 1179, "input": 2416, "write_5m": 0, "write_1h": 5761443, "cache_read": 132563709, "output": 731477, "cost_usd": 86.5418, "timed": 1065, "p50_s": 3.817, "p95_s": 15.19}, {"source": "subagent", "replies": 440, "input": 962, "write_5m": 2274381, "write_1h": 0, "cache_read": 34792682, "output": 434403, "cost_usd": 12.612, "timed": 419, "p50_s": 3.84, "p95_s": 21.167}], "tools": [{"tool": "Bash", "calls": 1040, "errors": 56, "error_rate": 0.0538}, {"tool": "Read", "calls": 317, "errors": 3, "error_rate": 0.0095}, {"tool": "Connected tools", "calls": 156, "errors": 9, "error_rate": 0.0577}, {"tool": "Edit", "calls": 94, "errors": 2, "error_rate": 0.0213}, {"tool": "Write", "calls": 54, "errors": 1, "error_rate": 0.0185}, {"tool": "Grep", "calls": 49, "errors": 0, "error_rate": 0.0}, {"tool": "PowerShell", "calls": 42, "errors": 16, "error_rate": 0.381}, {"tool": "WebFetch", "calls": 41, "errors": 0, "error_rate": 0.0}, {"tool": "Skill", "calls": 35, "errors": 0, "error_rate": 0.0}, {"tool": "Agent", "calls": 30, "errors": 0, "error_rate": 0.0}, {"tool": "ToolSearch", "calls": 20, "errors": 0, "error_rate": 0.0}, {"tool": "SubagentHandback", "calls": 19, "errors": 0, "error_rate": 0.0}, {"tool": "WebSearch", "calls": 16, "errors": 0, "error_rate": 0.0}, {"tool": "RemoteTrigger", "calls": 12, "errors": 0, "error_rate": 0.0}, {"tool": "TaskStop", "calls": 6, "errors": 0, "error_rate": 0.0}, {"tool": "AskUserQuestion", "calls": 5, "errors": 1, "error_rate": 0.2}, {"tool": "Glob", "calls": 3, "errors": 0, "error_rate": 0.0}, {"tool": "ReadNotifications", "calls": 1, "errors": 0, "error_rate": 0.0}], "cost_split": [{"kind": "input", "cost_usd": 0.0114}, {"kind": "write_5m", "cost_usd": 5.0452}, {"kind": "write_1h", "cost_usd": 45.5005}, {"kind": "cache_read", "cost_usd": 30.0052}, {"kind": "output", "cost_usd": 18.5915}], "latency": [{"from_s": 0, "to_s": 2, "replies": 260}, {"from_s": 2, "to_s": 4, "replies": 512}, {"from_s": 4, "to_s": 6, "replies": 264}, {"from_s": 6, "to_s": 8, "replies": 145}, {"from_s": 8, "to_s": 10, "replies": 91}, {"from_s": 10, "to_s": 15, "replies": 109}, {"from_s": 15, "to_s": 20, "replies": 49}, {"from_s": 20, "to_s": 30, "replies": 25}, {"from_s": 30, "to_s": 60, "replies": 24}, {"from_s": 60, "to_s": 120, "replies": 5}, {"from_s": 120, "to_s": null, "replies": 0}]};
+const T = D.total, int = (n) => n.toLocaleString("en-US"), usd = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = (n) => (100 * n).toFixed(1) + "%", sec = (n) => n.toFixed(1) + " s", mil = (n) => (n / 1e6).toFixed(1) + "M";
+const tokens = (r) => r.input + r.write_5m + r.write_1h + r.cache_read + r.output;
+const days = [...new Set(D.daily.map((r) => r.day))];
+const day = (d) => new Date(d + "T00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+$("title").textContent = "Prompt caching cuts the API price of my AI work by " + Math.round(100 * (1 - T.cost_usd / D.uncached_usd)) + "%";
+$("lede").textContent = `${int(T.replies)} replies from my coding assistant, ${day(days[0])} to ${day(days.at(-1))}. Without prompt caching the same tokens would list at ${usd(D.uncached_usd)} instead of ${usd(T.cost_usd)}.`;
+for (const [big, small] of [
+  [usd(T.cost_usd), "at API list price"],
+  [mil(tokens(T)), `tokens in ${int(T.replies)} replies`],
+  [sec(T.p50_s), `typical wait, ${sec(T.p95_s)} at p95`],
+  [pct(D.tool_errors / D.tool_calls), `of ${int(D.tool_calls)} tool calls failed`],
+]) { const d = el("div"); d.append(el("b", "", big), el("span", "", small)); $("tiles").append(d); }
+
+columns("daily", days.map((d) => {
+  const rows = D.daily.filter((r) => r.day === d).sort((a, b) => b.cost_usd - a.cost_usd), sum = rows.reduce((a, r) => a + r.cost_usd, 0);
+  return { label: day(d), value: sum, text: usd(sum), tip: `${day(d)}: ${usd(sum)}\n` + rows.map((r) => `${r.model}: ${usd(r.cost_usd)} (${int(r.replies)} replies)`).join("\n") };
+}));
+table("daily", D.daily, { day: "Day", model: "Model", replies: "Replies", input: "Input", write_5m: "Cache write 5m", write_1h: "Cache write 1h", cache_read: "Cache read", output: "Output", cost_usd: "Cost $" });
+
+const names = { input: "Fresh input", write_5m: "Cache write, 5 min", write_1h: "Cache write, 1 hour", cache_read: "Cache read", output: "Output" };
+bars("split", D.cost_split.map((r) => ({ label: names[r.kind], value: r.cost_usd, text: usd(r.cost_usd), tip: `${names[r.kind]}: ${usd(r.cost_usd)}\n${pct(r.cost_usd / T.cost_usd)} of cost\n${int(T[r.kind])} tokens` })));
+table("split", D.cost_split.map((r) => ({ kind: names[r.kind], tokens: T[r.kind], cost_usd: r.cost_usd })), { kind: "Kind", tokens: "Tokens", cost_usd: "Cost $" });
+
+bars("models", D.models.map((r) => ({ label: r.model, sub: int(r.replies) + " replies", value: r.cost_usd, text: usd(r.cost_usd), tip: `${r.model}: ${usd(r.cost_usd)}\n${int(r.replies)} replies, ${mil(tokens(r))} tokens` })));
+table("models", D.models, { model: "Model", replies: "Replies", input: "Input", cache_read: "Cache read", output: "Output", cost_usd: "Cost $" });
+
+bars("speed", D.models.filter((r) => r.timed).map((r) => ({ label: r.model, sub: "n = " + int(r.timed), value: r.p50_s, to: r.p95_s, text: `${r.p50_s.toFixed(1)} / ${sec(r.p95_s)}`, tip: `${r.model}, n = ${int(r.timed)}\np50 ${sec(r.p50_s)}\np95 ${sec(r.p95_s)}` })));
+table("speed", D.models, { model: "Model", timed: "Timed replies", p50_s: "p50 s", p95_s: "p95 s" });
+
+const span = (r) => r.to_s ? `${r.from_s}-${r.to_s}` : `${r.from_s}+`;
+columns("hist", D.latency.map((r) => ({ label: span(r), value: r.replies, text: int(r.replies), tip: `${span(r)} seconds\n${int(r.replies)} replies, ${pct(r.replies / T.timed)}` })));
+table("hist", D.latency.map((r) => ({ span: span(r), replies: r.replies })), { span: "Seconds", replies: "Replies" });
+
+bars("tools", D.tools.filter((r) => r.calls >= 20).sort((a, b) => b.error_rate - a.error_rate).map((r) => ({ label: r.tool, sub: int(r.calls) + " calls", value: r.error_rate, text: pct(r.error_rate), tip: `${r.tool}: ${r.errors} of ${int(r.calls)} calls failed` })));
+table("tools", D.tools, { tool: "Tool", calls: "Calls", errors: "Errors", error_rate: "Error rate" });
+</script>
+</body>
+</html>

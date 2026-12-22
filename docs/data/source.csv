@@ -1,0 +1,3 @@
+source,replies,input,write_5m,write_1h,cache_read,output,cost_usd,timed,p50_s,p95_s
+main chat,1179,2416,0,5761443,132563709,731477,86.5418,1065,3.817,15.19
+subagent,440,962,2274381,0,34792682,434403,12.612,419,3.84,21.167
