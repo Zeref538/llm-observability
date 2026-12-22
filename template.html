@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM usage: cost, speed and failures</title>
+<meta name="description" content="What my coding assistant calls cost at list price, how long they take and how often they fail, measured from local logs.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%231d4ed8' d='M1 9h4v6H1zM6 5h4v10H6zM11 1h4v14h-4z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><a href="https://johnandrei.vercel.app">zeref.</a> / llm-observability</div>
+<main>
+  <h1 id="title"></h1>
+  <p class="lede" id="lede"></p>
+  <div class="tiles" id="tiles"></div>
+  <div class="grid">
+    <section class="wide" id="daily"><h2>Cost per day</h2><p class="note">US dollars at API list price. I pay a flat subscription, so this is what the same work would have cost on the API.</p></section>
+    <section id="split"><h2>Where the money goes</h2><p class="note">Each kind of token has its own price.</p></section>
+    <section id="models"><h2>Cost by model</h2><p class="note">Replies counted once each.</p></section>
+    <section id="speed"><h2>Wait per reply, by model</h2><p class="note">Filled dot: half of replies are faster (p50). Open dot: 95% are faster (p95).</p></section>
+    <section id="hist"><h2>How long replies take</h2><p class="note">Seconds from request sent to last piece received.</p></section>
+    <section class="wide" id="tools"><h2>Tool calls that failed</h2><p class="note">Share of calls that came back as an error, for tools used at least 20 times. Includes failing test runs and calls stopped by a safety rule.</p></section>
+  </div>
+</main>
+<footer>
+  <p>Totals only. Prompts, file paths, project names and session ids never leave my machine. <a href="https://github.com/Zeref538/llm-observability">Code and method</a> · Data: <a href="data/daily.csv">daily</a>, <a href="data/models.csv">models</a>, <a href="data/tools.csv">tools</a>, <a href="data/latency.csv">latency</a> (CSV)</p>
+</footer>
+<div id="tip" aria-hidden="true"></div>
+<script src="charts.js"></script>
+<script>
+const D = /*DATA*/null;
+const T = D.total, int = (n) => n.toLocaleString("en-US"), usd = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = (n) => (100 * n).toFixed(1) + "%", sec = (n) => n.toFixed(1) + " s", mil = (n) => (n / 1e6).toFixed(1) + "M";
+const tokens = (r) => r.input + r.write_5m + r.write_1h + r.cache_read + r.output;
+const days = [...new Set(D.daily.map((r) => r.day))];
+const day = (d) => new Date(d + "T00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+$("title").textContent = "Prompt caching cuts the API price of my AI work by " + Math.round(100 * (1 - T.cost_usd / D.uncached_usd)) + "%";
+$("lede").textContent = `${int(T.replies)} replies from my coding assistant, ${day(days[0])} to ${day(days.at(-1))}. Without prompt caching the same tokens would list at ${usd(D.uncached_usd)} instead of ${usd(T.cost_usd)}.`;
+for (const [big, small] of [
+  [usd(T.cost_usd), "at API list price"],
+  [mil(tokens(T)), `tokens in ${int(T.replies)} replies`],
+  [sec(T.p50_s), `typical wait, ${sec(T.p95_s)} at p95`],
+  [pct(D.tool_errors / D.tool_calls), `of ${int(D.tool_calls)} tool calls failed`],
+]) { const d = el("div"); d.append(el("b", "", big), el("span", "", small)); $("tiles").append(d); }
+
+columns("daily", days.map((d) => {
+  const rows = D.daily.filter((r) => r.day === d).sort((a, b) => b.cost_usd - a.cost_usd), sum = rows.reduce((a, r) => a + r.cost_usd, 0);
+  return { label: day(d), value: sum, text: usd(sum), tip: `${day(d)}: ${usd(sum)}\n` + rows.map((r) => `${r.model}: ${usd(r.cost_usd)} (${int(r.replies)} replies)`).join("\n") };
+}));
+table("daily", D.daily, { day: "Day", model: "Model", replies: "Replies", input: "Input", write_5m: "Cache write 5m", write_1h: "Cache write 1h", cache_read: "Cache read", output: "Output", cost_usd: "Cost $" });
+
+const names = { input: "Fresh input", write_5m: "Cache write, 5 min", write_1h: "Cache write, 1 hour", cache_read: "Cache read", output: "Output" };
+bars("split", D.cost_split.map((r) => ({ label: names[r.kind], value: r.cost_usd, text: usd(r.cost_usd), tip: `${names[r.kind]}: ${usd(r.cost_usd)}\n${pct(r.cost_usd / T.cost_usd)} of cost\n${int(T[r.kind])} tokens` })));
+table("split", D.cost_split.map((r) => ({ kind: names[r.kind], tokens: T[r.kind], cost_usd: r.cost_usd })), { kind: "Kind", tokens: "Tokens", cost_usd: "Cost $" });
+
+bars("models", D.models.map((r) => ({ label: r.model, sub: int(r.replies) + " replies", value: r.cost_usd, text: usd(r.cost_usd), tip: `${r.model}: ${usd(r.cost_usd)}\n${int(r.replies)} replies, ${mil(tokens(r))} tokens` })));
+table("models", D.models, { model: "Model", replies: "Replies", input: "Input", cache_read: "Cache read", output: "Output", cost_usd: "Cost $" });
+
+bars("speed", D.models.filter((r) => r.timed).map((r) => ({ label: r.model, sub: "n = " + int(r.timed), value: r.p50_s, to: r.p95_s, text: `${r.p50_s.toFixed(1)} / ${sec(r.p95_s)}`, tip: `${r.model}, n = ${int(r.timed)}\np50 ${sec(r.p50_s)}\np95 ${sec(r.p95_s)}` })));
+table("speed", D.models, { model: "Model", timed: "Timed replies", p50_s: "p50 s", p95_s: "p95 s" });
+
+const span = (r) => r.to_s ? `${r.from_s}-${r.to_s}` : `${r.from_s}+`;
+columns("hist", D.latency.map((r) => ({ label: span(r), value: r.replies, text: int(r.replies), tip: `${span(r)} seconds\n${int(r.replies)} replies, ${pct(r.replies / T.timed)}` })));
+table("hist", D.latency.map((r) => ({ span: span(r), replies: r.replies })), { span: "Seconds", replies: "Replies" });
+
+bars("tools", D.tools.filter((r) => r.calls >= 20).sort((a, b) => b.error_rate - a.error_rate).map((r) => ({ label: r.tool, sub: int(r.calls) + " calls", value: r.error_rate, text: pct(r.error_rate), tip: `${r.tool}: ${r.errors} of ${int(r.calls)} calls failed` })));
+table("tools", D.tools, { tool: "Tool", calls: "Calls", errors: "Errors", error_rate: "Error rate" });
+</script>
+</body>
+</html>
