@@ -177,12 +177,19 @@ def summarise(replies, calls, api_errors):
 def check_scrubbed(data):
     """Refuse to write anything that looks like a path, an id or a sentence."""
     if isinstance(data, dict):
-        data = list(data.values())
-    if isinstance(data, list):
+        for key, value in data.items():
+            check_scrubbed(key)
+            check_scrubbed(value)
+    elif isinstance(data, list):
         for item in data:
             check_scrubbed(item)
-    elif isinstance(data, str) and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}|main chat|Connected tools", data):
-        raise ValueError(f"unexpected text in output: {data!r}")
+    elif isinstance(data, str):
+        # 12+ hex digits in a row catches a session id written without hyphens
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}|main chat|Connected tools", data) or re.search(r"[0-9a-fA-F]{12}", data):
+            raise ValueError(f"unexpected text in output: {data!r}")
+    elif data is not None and not isinstance(data, (bool, int, float)):
+        # a Path or tuple would be written with str() by csv, so refuse it here
+        raise ValueError(f"unexpected type in output: {type(data).__name__}")
 
 
 def write(data, out):

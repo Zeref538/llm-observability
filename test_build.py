@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -80,10 +81,18 @@ def test_broken_lines_are_skipped(tmp_path):
 
 
 @pytest.mark.parametrize("leak", ["C:\\Users\\me", "/home/me/app", "a@b.co", "please fix my login page",
-                                  "0c0ce7cd-1b7a-4ab6-9c39-8a7a1c5d0000"])
+                                  "0c0ce7cd-1b7a-4ab6-9c39-8a7a1c5d0000", "0c0ce7cd1b7a4ab69c398a7a1c5d0000",
+                                  "9c39-8a7a1c5d0000"])
 def test_private_text_stops_the_build(leak):
     with pytest.raises(ValueError):
         build.check_scrubbed({"daily": [{"model": leak}]})
+
+
+@pytest.mark.parametrize("leak", [{"C:/Users/me": 1}, {"daily": [{"note": Path("C:/Users/me")}]},
+                                  {"daily": [{"note": ("C:/Users/me",)}]}])
+def test_private_key_or_odd_type_stops_the_build(leak):
+    with pytest.raises(ValueError):
+        build.check_scrubbed(leak)
 
 
 def test_empty_folder_says_so(tmp_path):
