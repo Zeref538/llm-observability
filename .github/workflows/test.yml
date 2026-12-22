@@ -12,3 +12,5 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
+        env:
+          TZ: Asia/Manila # not UTC, so a UTC day and a local day differ

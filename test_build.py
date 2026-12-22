@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -85,6 +86,19 @@ def test_tool_result_with_no_matching_call_is_ignored():
         {"type": "tool_result", "tool_use_id": "ghost", "is_error": True}]}}
     data = build.summarise(*build.parse([reply(), done]))
     assert (data["tool_calls"], data["tool_errors"]) == (0, 0)
+
+
+def test_day_is_the_local_day():
+    # CI sets a non-UTC TZ, because in UTC this cannot fail
+    stamps = ["2026-12-20T00:30:00+00:00", "2026-12-20T23:30:00+00:00"]
+    replies, _, _ = build.parse([reply(f"m{i}", timestamp=t) for i, t in enumerate(stamps)])
+    local = [datetime.fromtimestamp(datetime.fromisoformat(t).timestamp()).date().isoformat() for t in stamps]
+    assert [r["day"] for r in replies] == local
+
+
+def test_subagent_replies_are_labelled():
+    out = build.summarise(*build.parse([reply("m1"), reply("m2", isSidechain=True), reply("m3", isSidechain=True)]))
+    assert {r["source"]: r["replies"] for r in out["source"]} == {"main chat": 1, "subagent": 2}
 
 
 def test_percentile_is_nearest_rank():

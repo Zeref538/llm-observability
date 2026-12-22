@@ -57,7 +57,7 @@ flowchart LR
 
 **Cost check against an independent total.** The assistant writes its own cost at the end of a session. `python check_cost.py` compares the two wherever both sides saw the same tokens: 36 of 46 session and model pairs, $13.5977 on both sides, largest gap under $0.000001. The other 10 pairs have different token counts, because the totals line covers a different part of the session than the log does, so they cannot test the price math.
 
-17 tests cover double counting, the price table, missing timings, broken log lines and the privacy check.
+27 tests cover double counting, the price table, missing timings, broken log lines, local days and the privacy check. I also broke the code on purpose in 10 small ways: 8 were caught by the first 25 tests, and the last 2 tests close the other 2.
 
 ## Limitations
 
@@ -66,6 +66,7 @@ flowchart LR
 - The wait covers the whole reply. Time to first token is not in the logs.
 - "No caching" assumes I would have sent the same prompts, which I might not have.
 - A failed tool call includes a test run that failed on purpose and calls stopped by a safety rule.
+- The privacy check spots paths, emails, ids and sentences. It cannot spot a plain word, such as a project name. No published file has a project column.
 - Prices are typed in from the public price page on 2026-12-22. A model that is not in the table is reported, not guessed.
 
 ## What I would do next
