@@ -4,6 +4,8 @@ I use an AI coding assistant every day and could not see what it costs, how long
 
 **Live dashboard:** https://zeref538.github.io/llm-observability/
 
+**Case study:** https://zeref538.github.io/llm-observability/case-study.html
+
 ## Result
 
 1,619 replies from 2026-12-20 to 2026-12-22:
@@ -33,6 +35,17 @@ python -m pytest
 
 `build.py` itself uses only the Python standard library (3.11 or newer). It reads `~/.claude/projects`; set `CLAUDE_LOGS` to read another folder. Open `docs/index.html` to see your own numbers.
 
+You only need Node to change how the page looks. The cards are React, in `web/`:
+
+```
+cd web
+npm ci
+npm test
+npm run build
+```
+
+The last command writes `docs/app.js` and `docs/app.css`.
+
 ## Architecture
 
 ```mermaid
@@ -44,6 +57,7 @@ flowchart LR
   D -->|totals only| F[docs/data/*.csv]
   D -->|path, id or sentence found| G[build stops]
   F --> H[Power BI or Tableau]
+  W[web/: React cards] -->|npm run build| E
 ```
 
 - **Tokens and cost:** a reply is logged as several lines that repeat the same usage. The last line per reply id wins.
@@ -57,7 +71,9 @@ flowchart LR
 
 **Cost check against an independent total.** The assistant writes its own cost at the end of a session. `python check_cost.py` compares the two wherever both sides saw the same tokens: 36 of 46 session and model pairs, $13.5977 on both sides, largest gap under $0.000001. The other 10 pairs have different token counts, because the totals line covers a different part of the session than the log does, so they cannot test the price math.
 
-27 tests cover double counting, the price table, missing timings, broken log lines, local days and the privacy check. I also broke the code on purpose in 10 small ways: 8 were caught by the first 25 tests, and the last 2 tests close the other 2.
+27 Python tests cover double counting, the price table, missing timings, broken log lines, local days and the privacy check. I also broke the code on purpose in 10 small ways: 8 were caught by the first 25 tests, and the last 2 tests close the other 2.
+
+5 JavaScript tests check that the published numbers add up, and that the price slider and the privacy box in the case study give the same answers as `build.py`.
 
 ## Limitations
 
@@ -81,4 +97,4 @@ Teams running LLMs need this number to be right; adding up the logs directly ove
 
 ## License
 
-MIT. Fonts in `docs/fonts` are under the SIL Open Font License.
+MIT, with two exceptions. Fonts in `docs/fonts` are under the SIL Open Font License. The card grid in `web/magic-bento` is MagicBento from [React Bits](https://github.com/DavidHDev/react-bits), changed for this page, under MIT with the Commons Clause: use it in a site, do not sell or share the component on its own.
