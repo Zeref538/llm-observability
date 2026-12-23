@@ -1,0 +1,1229 @@
+<!doctype html>
+<html lang="en" data-view="plain">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM observability: what three days of AI work cost</title>
+<meta name="description" content="Case study: a small Python program that reads an AI coding assistant's own logs and shows what it costs, how long it makes you wait and how often its tools fail. How the counting works, how the price was checked, and what three days of data cannot say.">
+<style>
+  /* Self-hosted (SIL OFL, fonts/OFL-*.txt): no request to Google Fonts. */
+  @font-face { font-family: "Schibsted Grotesk"; font-weight: 400; font-display: swap;
+    src: url("fonts/schibsted-grotesk-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Schibsted Grotesk"; font-weight: 500; font-display: swap;
+    src: url("fonts/schibsted-grotesk-latin-500-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Newsreader"; font-style: italic; font-weight: 400; font-display: swap;
+    src: url("fonts/newsreader-latin-400-italic.woff2") format("woff2"); }
+  @font-face { font-family: "Schibsted Grotesk"; font-weight: 600; font-display: swap;
+    src: url("fonts/schibsted-grotesk-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Sora"; font-weight: 700; font-display: swap;
+    src: url("fonts/sora-latin-700-normal.woff2") format("woff2"); } /* logo only, SIL OFL */
+  @font-face { font-family: "Schibsted Grotesk"; font-weight: 700; font-display: swap;
+    src: url("fonts/schibsted-grotesk-latin-700-normal.woff2") format("woff2"); }
+  :root {
+    color-scheme: light;
+    --paper: #f5f5f4; --card: #fafaf9; --sunk: #e7e5e4;
+    --ink: #1c1917; --ink-2: #57534e; --ink-3: #6b645f;
+    --rule: #d6d3d1; --rule-2: #a8a29e;
+    --proj: #1d4ed8; --tide: #808080; --switch: #000000;
+    --ash: #1d4ed8; --good: #000000; --track: #ececec;
+    --proj-w: #dbe6fe; --tide-w: #ececec; --sw-w: #e5e5e5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+    --paper: #000000; --card: #141414; --sunk: #1c1c1c;
+    --ink: #ffffff; --ink-2: #c8c8c8; --ink-3: #8f8f8f;
+    --rule: #262626; --rule-2: #3a3a3a;
+    --proj: #7da2ff; --tide: #8a8a8a; --switch: #ffffff;
+    --ash: #7da2ff; --good: #ffffff; --track: #222222;
+    --proj-w: #14234d; --tide-w: #262626; --sw-w: #262626;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #000000; --card: #141414; --sunk: #1c1c1c;
+    --ink: #ffffff; --ink-2: #c8c8c8; --ink-3: #8f8f8f;
+    --rule: #262626; --rule-2: #3a3a3a;
+    --proj: #7da2ff; --tide: #8a8a8a; --switch: #ffffff;
+    --ash: #7da2ff; --good: #ffffff; --track: #222222;
+    --proj-w: #14234d; --tide-w: #262626; --sw-w: #262626;
+  }
+
+  :root {
+    --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+  }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font-family: var(--sans); font-size: 16.5px; line-height: 1.66;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 800px; margin: 0 auto; padding: 0 26px; }
+  @media (max-width: 560px) { .wrap { padding: 0 17px; } }
+
+  a { color: var(--switch); text-underline-offset: 2px; }
+  a:focus-visible, button:focus-visible, [contenteditable]:focus-visible {
+    outline: 2px solid var(--switch); outline-offset: 2px; border-radius: 3px;
+  }
+
+  /* ---------------- sticky bar ---------------- */
+  .bar {
+    position: sticky; top: 0; z-index: 40;
+    background: color-mix(in srgb, var(--paper) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--rule);
+  }
+  .bar .wrap { display: flex; align-items: center; gap: 12px; height: 54px; }
+  .brand {
+    font-weight: 800; letter-spacing: -.02em; margin-right: auto;
+    font-size: 15.5px;
+  }
+  .brand span { color: var(--switch); }
+  .seg {
+    display: inline-flex; border: 1px solid var(--rule-2); border-radius: 999px;
+    overflow: hidden; background: var(--card);
+  }
+  .seg button {
+    font: inherit; font-size: 12.5px; font-weight: 600;
+    padding: 5px 12px; border: 0; background: transparent; color: var(--ink-3);
+    cursor: pointer; white-space: nowrap;
+  }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  .iconbtn {
+    font: inherit; width: 32px; height: 32px; border-radius: 999px;
+    border: 1px solid var(--rule-2); background: var(--card); color: var(--ink-2);
+    cursor: pointer; line-height: 1;
+  }
+  @media (max-width: 480px) { .seg button { padding: 5px 9px; font-size: 11.5px; } }
+
+  /* ---------------- type ---------------- */
+  h1 {
+    font-size: clamp(30px, 6.2vw, 47px); line-height: 1.06;
+    letter-spacing: -.033em; font-weight: 830; margin: 0 0 14px;
+  }
+  h2 {
+    font-size: clamp(21px, 3.4vw, 27px); line-height: 1.2;
+    letter-spacing: -.022em; font-weight: 780; margin: 0 0 16px;
+  }
+  h3 {
+    font-size: 16px; font-weight: 730; letter-spacing: -.008em;
+    margin: 32px 0 8px;
+  }
+  p { margin: 0 0 16px; }
+  .kicker {
+    font-family: var(--mono); font-size: 11px; font-weight: 600;
+    letter-spacing: .15em; text-transform: uppercase; color: var(--ink-3);
+    margin: 0 0 8px;
+  }
+  .lede { font-size: 18.5px; color: var(--ink-2); }
+  section { padding: 64px 0; border-top: 1px solid var(--rule); }
+  @media (max-width: 620px) { section { padding: 48px 0; } }
+  section:first-of-type { border-top: 0; }
+  .muted { color: var(--ink-3); }
+  .small { font-size: 14px; }
+  b, strong { font-weight: 700; }
+
+  /* ---------------- hero ---------------- */
+  .hero { padding: 64px 0 48px; }
+
+  /* ---------------- blocks ---------------- */
+  .card {
+    background: var(--card); border: 1px solid var(--rule-2);
+    border-radius: 12px; padding: 16px 24px; margin: 24px 0;
+  }
+  .note {
+    border-left: 3px solid var(--switch); background: var(--card);
+    padding: 16px 24px; margin: 24px 0; border-radius: 0 8px 8px 0;
+  }
+  .note.warn { border-left-color: var(--ash); }
+  .note .kicker { color: var(--switch); }
+  .note.warn .kicker { color: var(--ash); }
+
+  table { width: 100%; border-collapse: collapse; margin: 24px 0; font-size: 14.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--rule); }
+  th { font-family: var(--mono); font-size: 11px; letter-spacing: .08em;
+       text-transform: uppercase; color: var(--ink-3); font-weight: 600; }
+  td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .tw { overflow-x: auto; }
+
+  code {
+    font-family: var(--mono); font-size: .88em;
+    background: var(--sunk); padding: 1.5px 5px; border-radius: 4px;
+  }
+  pre {
+    font-family: var(--mono); font-size: 13px; line-height: 1.6;
+    background: var(--card); border: 1px solid var(--rule-2);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto;
+  }
+  pre code { background: none; padding: 0; }
+
+  blockquote {
+    margin: 0 0 16px; padding: 12px 16px; border-radius: 0 8px 8px 0;
+    background: var(--card); border-left: 3px solid var(--rule-2);
+    font-size: 15.5px;
+  }
+  blockquote.clay { border-left-color: var(--proj); }
+  blockquote.tide { border-left-color: var(--tide); }
+  blockquote.fail { border-left-color: var(--ash); color: var(--ink-2); }
+  .gen-tag {
+    font-family: var(--mono); font-size: 11px; color: var(--ink-3);
+    display: block; margin-bottom: 6px;
+  }
+  .gen-tag em { color: var(--proj); font-style: normal; }
+  .gen-tag i  { color: var(--tide); font-style: normal; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 620px) { .two { grid-template-columns: 1fr; } }
+
+  .big {
+    font-family: var(--mono); font-size: clamp(30px, 7vw, 42px);
+    font-weight: 700; letter-spacing: -.03em; line-height: 1;
+  }
+  .big.clay { color: var(--proj); } .big.tide { color: var(--tide); }
+
+  figure { margin: 32px 0; }
+  figcaption { font-size: 13px; color: var(--ink-3); margin-top: 9px; }
+  svg { display: block; max-width: 100%; height: auto; }
+  .legend {
+    display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px;
+    font-family: var(--mono); color: var(--ink-3); margin-bottom: 8px;
+  }
+  .legend i { width: 11px; height: 3px; border-radius: 2px; display: inline-block;
+              vertical-align: middle; margin-right: 6px; }
+
+  ul { margin: 0 0 15px; padding-left: 21px; }
+  li { margin-bottom: 7px; }
+
+  footer { padding: 40px 0 64px; border-top: 1px solid var(--rule); color: var(--ink-3); font-size: 14px; }
+
+  /* ---------------- plain / technical ---------------- */
+  [data-mode] { display: none; }
+  html[data-view="plain"] [data-mode="plain"],
+  html[data-view="expert"] [data-mode="expert"] { display: block; }
+  html[data-view="plain"] span[data-mode="plain"],
+  html[data-view="expert"] span[data-mode="expert"] { display: inline; }
+  html[data-view="plain"] li[data-mode="plain"],
+  html[data-view="expert"] li[data-mode="expert"] { display: list-item; }
+
+
+  .kicker {
+    font-family: var(--sans); font-size: 13.5px; font-weight: 600;
+    letter-spacing: 0; text-transform: none; color: var(--proj);
+  }
+
+
+  .headline-num {
+    display: flex; align-items: baseline; gap: 22px; flex-wrap: wrap;
+    margin: 24px 0 32px;
+  }
+  .headline-num .x {
+    font-size: clamp(60px, 9vw, 104px); font-weight: 700; line-height: .85;
+    letter-spacing: -.05em; color: var(--proj);
+  }
+  .headline-num p { font-size: 18px; color: var(--ink-2); max-width: 30ch; margin: 0; }
+  .pair { gap: 22px; margin-top: 8px; }
+  .pair > div { display: flex; flex-direction: column; }
+  .pair blockquote { flex: 1; }
+
+  /* Failures: hanging numerals, because it is a counted list. */
+  #broke { counter-reset: fail; }
+  #broke h3 { counter-increment: fail; position: relative; margin-top: 38px; }
+  #broke h3::before {
+    content: counter(fail); position: absolute; right: calc(100% + 18px); top: -.28em;
+    font-size: 40px; font-weight: 700; line-height: 1; color: var(--ash); opacity: .85;
+  }
+  @media (max-width: 960px) {
+    #broke h3::before { position: static; display: block; font-size: 30px; margin-bottom: 4px; }
+  }
+
+
+  /* ---------------- brand mark, stats, about, footer ---------------- */
+  .mark { font-family: "Sora", var(--sans); font-weight: 700; font-size: 17px;
+          color: var(--ink); text-decoration: none; letter-spacing: -.01em; }
+  .mark span { color: var(--proj); } /* the dot takes each project's colour */
+  .brand { margin-right: auto; font-weight: 700; }
+  .brand .sep { color: var(--rule-2); margin: 0 6px 0 2px; font-weight: 400; }
+
+
+
+  .site-foot { border-top: 2px solid var(--ink); padding: 48px 0 32px; margin-top: 0; }
+  .site-foot a { color: var(--ink); }
+  .site-foot code { background: transparent; color: inherit; padding: 0; }
+  .foot-grid { max-width: 1040px; display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 32px; }
+  .foot-grid nav a { display: block; margin: 0 0 8px; text-decoration: none; opacity: .85; }
+  .foot-grid nav a:hover { opacity: 1; text-decoration: underline; }
+  .foot-h { font-weight: 700; margin-bottom: 12px; }
+  .foot-base { max-width: 1040px; margin-top: 36px; padding-top: 18px; opacity: .6;
+               border-top: 1px solid var(--rule); }
+  @media (max-width: 700px) { .foot-grid { grid-template-columns: 1fr 1fr; }
+                              .foot-grid > div:first-child { grid-column: 1 / -1; } }
+
+  /* ---------------- console layout (after LiquidAI's LFM2.5 demo) ---------------- */
+  :root { --grid: rgba(28, 25, 23, .045); --serif: "Newsreader", Georgia, serif; }
+  :root[data-theme="dark"] { --grid: rgba(255, 255, 255, .04); }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) { --grid: rgba(255, 255, 255, .04); }
+  }
+  body {
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px),
+                      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  h1, h2, .display { font-weight: 500; letter-spacing: -.05em; }
+  h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.02; }
+  .it { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: 0; }
+  .caps { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+          color: var(--ink-3); margin: 0; }
+  .kicker { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+            color: var(--ink-3); display: flex; align-items: center; gap: 12px; }
+  .kicker::before { content: ""; width: 32px; height: 1px; background: var(--ink); }
+
+  .hero { padding: 32px 24px 64px; }
+  .console { max-width: 1360px; margin: 0 auto; border: 1px solid var(--ink); border-radius: 16px;
+             background: color-mix(in srgb, var(--paper) 88%, transparent); overflow: hidden; }
+  .console-head { display: flex; align-items: center; gap: 12px; padding: 20px 32px;
+                  border-bottom: 1px solid var(--rule); }
+  .step-no { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px;
+             border: 1px solid var(--rule-2); font-size: 11px; font-weight: 700; color: var(--ink-3); }
+  .status { margin-left: auto; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+  .status i { width: 6px; height: 6px; border-radius: 99px; background: var(--ink); }
+  .console-body { display: grid; grid-template-columns: minmax(300px, 1fr) 2fr; }
+  .console-side { padding: 32px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; }
+  .console-main { padding: 32px; min-width: 0; }
+  .lined { display: flex; align-items: center; gap: 12px; color: var(--ink); }
+  .lined::before { content: ""; width: 32px; height: 1px; background: var(--ink); }
+  .console h1 { font-size: clamp(56px, 7vw, 80px); line-height: .86; margin: 32px 0 12px; }
+  .spec { font-size: 24px; margin: 0 0 24px; }
+  .side-lede { font-size: 17px; color: var(--ink-2); margin-bottom: 24px; }
+  .specs { margin: 0 0 32px; border-top: 1px solid var(--rule); }
+  .specs div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0;
+               border-bottom: 1px solid var(--rule); font-size: 14px; }
+  .specs dt { color: var(--ink-3); }
+  .specs dd { margin: 0; font-weight: 700; text-align: right; }
+  .side-cta { margin-top: auto; }
+  .pill { display: inline-flex; align-items: center; min-height: 48px; padding: 0 24px;
+          border-radius: 999px; background: var(--ink); color: var(--paper); font-weight: 700;
+          letter-spacing: -.01em; text-decoration: none; }
+  .pill:hover { opacity: .88; }
+  .side-cta p { margin: 12px 0 0; }
+  .display { font-size: clamp(28px, 3.4vw, 44px); line-height: 1; margin: 12px 0 32px; max-width: 18ch; }
+  .display .it { letter-spacing: -.01em; }
+  .steps { list-style: none; padding: 0; margin: 0 0 32px; display: grid; grid-template-columns: repeat(3, 1fr);
+           border: 1px solid var(--rule-2); border-radius: 12px; overflow: hidden; }
+  .steps li { margin: 0; padding: 20px; font-size: 14px; color: var(--ink-3); line-height: 1.55; position: relative; }
+  .steps li + li { border-left: 1px solid var(--rule-2); }
+  .steps .it { position: absolute; top: 16px; right: 20px; color: var(--ink-3); }
+  .steps b { display: block; margin: 24px 0 6px; font-size: 17px; color: var(--ink); }
+  .try { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+  .try .it { text-transform: none; font-size: 16px; }
+
+  .closing { border-top: 0; padding: 96px 24px 64px; max-width: 1360px; margin: 0 auto; }
+  .display.closing-line { font-size: clamp(36px, 4.8vw, 60px); max-width: 16ch; margin: 0; }
+  .foot-strip { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+                max-width: 1360px; margin: 40px auto 0; padding: 20px 24px 0; border-top: 1px solid var(--rule); }
+  .rail a span { font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 15px; }
+
+  @media (max-width: 900px) {
+    .console-body { grid-template-columns: 1fr; }
+    .console-side { border-right: 0; border-bottom: 1px solid var(--rule); }
+    .steps { grid-template-columns: 1fr; }
+    .steps li + li { border-left: 0; border-top: 1px solid var(--rule-2); }
+    .console-head, .console-side, .console-main { padding-left: 20px; padding-right: 20px; }
+    .hero { padding: 16px 12px 48px; }
+  }
+  .bar .wrap { max-width: 1408px; padding: 0 57px; }
+  @media (max-width: 900px) { .bar .wrap { padding: 0 32px; } }
+  .foot-grid, .foot-base { max-width: 1408px; padding-left: 57px; padding-right: 57px; }
+  .foot-strip { max-width: 1408px; padding-left: 57px; padding-right: 57px; }
+  @media (max-width: 900px) { .foot-grid, .foot-base, .foot-strip { padding-left: 20px; padding-right: 20px; } }
+  @media (max-width: 560px) {
+    .bar .brand { display: none; }
+    .bar .wrap { padding: 0 12px; gap: 8px; }
+    .console-head .status { display: none; }
+  }
+
+  /* ---------------- every section is a console panel ---------------- */
+  .panel-sec { padding: 0 0 24px; border-top: 0; }
+  .panel-sec .console-side { display: block; }
+  .side-stick { position: sticky; top: 88px; }
+  .panel-sec .console-side h2 { font-size: clamp(28px, 3vw, 40px); line-height: 1.02; margin: 0; }
+  .console-main > p, .console-main > ul, .console-main > h3, .console-main > .note,
+  .console-main > blockquote { max-width: 68ch; }
+  .console-main > h3:first-child, .console-main > p:first-child { margin-top: 0; }
+
+  /* cards: notes, quotes, tables and code share the steps' bordered look */
+  .note, blockquote, .card, pre, .tw, .doc-fig img {
+    background: var(--card); border: 1px solid var(--rule-2); border-radius: 12px; }
+  .note { border-left: 1px solid var(--rule-2); padding: 20px 24px; }
+  blockquote { border-left: 3px solid var(--rule-2); border-radius: 0 12px 12px 0; }
+  blockquote.clay { border-left-color: var(--proj); }
+  blockquote.tide { border-left-color: var(--tide); }
+  .tw { padding: 4px 16px; }
+  .tw table { margin: 0; }
+  .doc-fig img { display: block; width: 100%; height: auto; padding: 12px; }
+
+  #broke h3::before { position: static; display: block; margin-bottom: 4px; font-size: 32px;
+    font-family: var(--serif); font-style: italic; font-weight: 400; color: var(--ink-3); }
+
+  @media (max-width: 900px) {
+    .panel-sec { padding: 0 12px 16px; }
+    .side-stick { position: static; }
+  }
+
+  /* ---------------- two columns: contents rail | panels ---------------- */
+  .page-grid { max-width: 1408px; margin: 0 auto; padding: 0 24px; }
+  @media (min-width: 1100px) {
+    .page-grid { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; }
+    .page-grid > .rail {
+      display: block; position: sticky; top: 88px; align-self: start; left: auto; width: auto;
+      opacity: 1 !important; pointer-events: auto !important; font-size: 13px; line-height: 1.35;
+    }
+    .page-grid > .rail a { display: flex; gap: 12px; padding: 8px 0 8px 14px; color: var(--ink-3);
+      text-decoration: none; border-left: 1px solid var(--rule); }
+    .page-grid > .rail a:hover { color: var(--ink); }
+    .page-grid > .rail a[aria-current="true"] { color: var(--ink); font-weight: 600;
+      border-left: 2px solid var(--ink); padding-left: 13px; }
+    .page-grid > .rail a span { min-width: 1.6em; }
+  }
+  .rail-h { margin: 0 0 12px 14px; }
+  @media (max-width: 1099px) { .page-grid > .rail { display: none; } .page-grid { padding: 0 12px; } }
+
+  /* background: fine dots instead of grid lines */
+  body { background-image: radial-gradient(var(--dot) 1px, transparent 1.2px); background-size: 22px 22px; }
+  :root { --dot: rgba(28, 25, 23, .13); }
+  :root[data-theme="dark"] { --dot: rgba(255, 255, 255, .09); }
+  @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) { --dot: rgba(255, 255, 255, .09); } }
+
+  /* inside each section card: title band on top, content gets the full width */
+  .panel-sec .console-body { display: block; }
+  .panel-sec .console-side { border-right: 0; border-bottom: 1px solid var(--rule); padding: 40px 48px 32px; }
+  .panel-sec .side-stick { position: static; }
+  .panel-sec .console-side h2 { font-size: clamp(26px, 2.8vw, 38px); max-width: 28ch; }
+  .panel-sec .console-main { padding: 40px 48px 48px; }
+  @media (max-width: 900px) {
+    .panel-sec .console-side { padding: 24px 20px; }
+    .panel-sec .console-main { padding: 24px 20px 32px; }
+  }
+
+
+  /* hero: open on the page, no frame. Oversized title, statement beside the story, then the live filter. */
+  .hero { max-width: 1408px; margin: 0 auto; padding: 48px 24px 64px; }
+  .hero .console { max-width: none; }
+  .hero .console-body { padding: 48px 48px 48px; }
+  .hero .console-head { display: none; }
+  .hero .console-body { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); column-gap: 64px;
+    align-items: start;
+    grid-template-areas: "kick spec" "title title" "show lede" "steps steps" "try try" "tool specs" "tool cta"; }
+  .hero .console-side, .hero .console-main { display: contents; }
+  .hero .console-main > .caps:first-child { display: none; }
+  .hero .hero-kick { grid-area: kick; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+  .hero .spec { grid-area: spec; justify-self: end; margin: 0; }
+  .hero h1 { grid-area: title; font-size: clamp(72px, 10vw, 144px); line-height: .82; letter-spacing: -.07em;
+    margin: 24px 0 40px; }
+  .hero .display { grid-area: show; margin: 0; max-width: 16ch; }
+  .hero .side-lede { grid-area: lede; max-width: none; margin: 8px 0 0; }
+  .hero .steps { grid-area: steps; margin: 48px 0; border: 0; border-top: 1px solid var(--ink);
+    border-bottom: 1px solid var(--rule); border-radius: 0; background: none; }
+  .hero .steps li { padding: 20px 24px 24px 0; }
+  .hero .steps li + li { border-left: 0; padding-left: 24px; }
+  .hero .steps .it { position: static; font-size: 28px; color: var(--proj); }
+  .hero .steps b { margin: 8px 0 4px; }
+  .hero .try { grid-area: try; }
+  .hero .specs { grid-area: specs; margin: 0 0 32px; }
+  .hero .side-cta { grid-area: cta; margin: 0; }
+  @media (max-width: 900px) {
+    .hero { padding: 16px 12px 48px; }
+    .hero .console-body { padding: 24px 20px 32px; }
+    .hero .console-body { grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "kick" "spec" "title" "show" "lede" "steps" "specs" "cta" "try" "tool"; }
+    .hero .spec { justify-self: start; margin-top: 8px; }
+    .hero .side-lede { margin-top: 24px; }
+    .hero .steps li, .hero .steps li + li { padding: 16px 0; }
+    .hero .side-cta { margin-bottom: 40px; }
+  }
+
+  /* footer: a plain full-width band, not a card */
+  .closing { max-width: 1408px; margin: 0 auto; padding: 96px 24px 64px; }
+  .site-foot { background: var(--paper); border-top: 1px solid var(--ink); padding: 48px 0 24px; }
+  .site-foot .foot-grid, .site-foot .foot-strip, .site-foot .foot-base {
+    max-width: 1408px; margin-left: auto; margin-right: auto; padding-left: 24px; padding-right: 24px; }
+  .site-foot .foot-strip { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  .site-foot .foot-base { margin-top: 16px; padding-top: 0; }
+  @media (max-width: 900px) {
+    .closing { padding: 64px 16px 48px; }
+    .site-foot .foot-grid, .site-foot .foot-strip, .site-foot .foot-base { padding-left: 16px; padding-right: 16px; }
+  }
+
+  /* hero, compact: fits one laptop screen. Title beside the headline, story beside the live filter. */
+  .hero { padding: 16px 24px 48px; }
+  .hero .console-body { padding: 32px 40px 0; column-gap: 56px; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-rows: none;
+    grid-template-areas: "kick spec" "title show" "lede try" "lede tool" "specs tool" "cta tool" "steps steps"; }
+  .hero .spec { font-size: 18px; }
+  .hero h1 { font-size: clamp(60px, 7vw, 104px); margin: 8px 0 16px; align-self: end; }
+  .hero .display { align-self: end; margin: 0 0 16px; max-width: 22ch; }
+  .hero .side-lede { font-size: 15.5px; line-height: 1.6; margin: 0 0 20px; border-top: 1px solid var(--rule); padding-top: 20px; }
+  .hero .try { margin: 0 0 12px; border-top: 1px solid var(--rule); padding-top: 20px; }
+  .hero .specs { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; margin: 0 0 20px; }
+  .hero .specs div { padding: 8px 0; }
+  .hero .side-cta .pill { min-height: 44px; }
+  .hero .side-cta p { margin-top: 8px; }
+  .hero .steps { margin: 20px -40px 0; border-top: 1px solid var(--rule); border-bottom: 0; }
+  .hero .steps li { padding: 14px 24px 16px 40px; font-size: 13.5px; }
+  .hero .steps li + li { padding-left: 24px; border-left: 1px solid var(--rule); }
+  .hero .steps .it { font-size: 18px; margin-right: 8px; }
+  .hero .steps b { display: inline; margin: 0 0 0 0; font-size: 15px; }
+  .hero .steps b::after { content: ""; display: block; height: 4px; }
+  @media (max-width: 900px) {
+    .hero { padding: 16px 12px 40px; }
+    .hero .console-body { padding: 24px 20px 0; grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "kick" "spec" "title" "show" "lede" "specs" "cta" "try" "tool" "steps"; }
+    .hero .side-cta { margin-bottom: 28px; }
+    .hero .steps { margin: 28px -20px 0; }
+    .hero .steps li, .hero .steps li + li { padding: 14px 20px; border-left: 0; }
+  }
+
+  /* border glow, ported from the portfolio's BorderGlow: the edge nearest the pointer lights up.
+     --edge (0-100) = how close the pointer is to the edge; --angle = which side it is on. */
+  .console { position: relative; isolation: isolate; overflow: visible; --edge: 0; --angle: 45deg; }
+  .console::before, .console > .edge-light {
+    content: ""; position: absolute; border-radius: inherit; pointer-events: none;
+    opacity: calc((var(--edge) - 30) / 70); transition: opacity .25s ease-out; }
+  .console:not(:hover)::before, .console:not(:hover) > .edge-light { opacity: 0; transition: opacity .75s ease-in-out; }
+  /* the lit border: a clay mesh, cut to a 2px ring, then to a wedge facing the pointer */
+  .console::before { inset: -1px; padding: 2px; z-index: 2;
+    background: radial-gradient(at 80% 55%, var(--proj), transparent 50%), radial-gradient(at 8% 6%, var(--proj), transparent 50%),
+                radial-gradient(at 51% 4%, var(--proj), transparent 50%), var(--proj);
+    mask: conic-gradient(from var(--angle), #000 25%, transparent 40%, transparent 60%, #000 75%),
+          linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: intersect, exclude; }
+  /* the soft halo outside the border, same wedge */
+  .console > .edge-light { inset: -40px; z-index: 1;
+    mask: conic-gradient(from var(--angle), #000 2.5%, transparent 10%, transparent 90%, #000 97.5%); }
+  .console > .edge-light::before { content: ""; position: absolute; inset: 40px; border-radius: inherit;
+    box-shadow: 0 0 2px 0 color-mix(in srgb, var(--proj) 60%, transparent), 0 0 8px 0 color-mix(in srgb, var(--proj) 35%, transparent), 0 0 24px 2px color-mix(in srgb, var(--proj) 20%, transparent); }
+  @media (hover: none) { .console::before, .console > .edge-light { display: none; } }
+
+  /* the card halos reach 40px past the cards; never let that widen the page */
+  html, body { overflow-x: clip; }
+  /* interactive dot field (ported from the portfolio's ParticleField) replaces the CSS dots */
+  body { background-image: none; }
+  .dot-field { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+
+  .fig-open { display: block; }
+  @media (max-width: 700px) { .fig-open::after { content: "Tap to open full size"; display: block;
+    font-size: 12.5px; color: var(--ink-3); margin-top: 6px; } }
+  @media (max-width: 560px) { .hero .specs { grid-template-columns: 1fr; } }
+
+  /* softer glow: lights up only close to the edge, narrower wedge, fainter halo */
+  .console::before, .console > .edge-light { opacity: calc((var(--edge) - 55) / 45 * .7); }
+  .console::before { padding: 1.5px;
+    mask: conic-gradient(from var(--angle), #000 12%, transparent 26%, transparent 74%, #000 88%),
+          linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: intersect, exclude; }
+  .console > .edge-light { inset: -24px;
+    mask: conic-gradient(from var(--angle), #000 1.5%, transparent 7%, transparent 93%, #000 98.5%); }
+  .console > .edge-light::before { inset: 24px;
+    box-shadow: 0 0 2px 0 color-mix(in srgb, var(--proj) 35%, transparent), 0 0 8px 0 color-mix(in srgb, var(--proj) 18%, transparent), 0 0 18px 1px color-mix(in srgb, var(--proj) 8%, transparent); }
+
+  /* footer author block: photo beside name, one line about him, one link */
+  .author { display: flex; gap: 16px; align-items: flex-start; max-width: 420px; }
+  .author img { width: 56px; height: 56px; border-radius: 999px; object-fit: cover; flex: none;
+                border: 1px solid var(--rule-2); }
+  .author p { margin: 0; }
+  .author-name { font-weight: 700; font-size: 16px; color: var(--ink); }
+  .author-role { font-size: 14px; color: var(--ink-3); margin: 4px 0 10px !important; line-height: 1.5; }
+  .site-foot a.author-link { font-size: 14px; font-weight: 600; color: var(--ink);
+    text-decoration: underline; text-decoration-color: var(--proj); text-underline-offset: 4px; }
+  .site-foot a.author-link:hover { text-decoration-thickness: 2px; }
+
+  .hero h1 { font-size: clamp(44px, 4.4vw, 62px); line-height: .9; letter-spacing: -.05em; }
+  .hero .console-body { padding-top: 22px; }
+  .hero .side-lede { padding-top: 14px; margin-bottom: 14px; }
+  .hero .specs { margin-bottom: 14px; }
+  /* screenshots */
+  .shot { margin: 0; }
+  .shot img, .doc-fig img { display: block; width: 100%; height: auto; background: var(--card);
+    border: 1px solid var(--rule-2); border-radius: 12px; }
+  .shot a { display: block; }
+  .shot figcaption { margin-top: 8px; }
+  .hero .shot { grid-area: tool; align-self: start; }
+  .hero .shot img { padding: 0; }
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 24px 0; }
+  .shots figure { margin: 0; }
+  @media (max-width: 700px) { .shots { grid-template-columns: 1fr; } }
+  .doc-fig img { padding: 12px; }
+  .doc-fig.narrow img { max-width: 460px; }
+  .tw + p { margin-top: 18px; }
+  .tw tbody tr:last-child td { border-bottom: 0; }
+  .site-foot .foot-base { opacity: 1; padding-top: 12px; }
+  /* live examples: one bordered box each, controls on top, result below */
+  .play { border: 1px solid var(--rule-2); border-radius: 12px; background: var(--card); padding: 18px 24px; }
+  .hero .play { grid-area: tool; align-self: start; }
+  .console-main > .play { margin: 24px 0; max-width: 760px; }
+  .play p { margin: 0; }
+  .play-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
+  .play-top > label { flex: 1 1 220px; font-weight: 600; font-size: 14.5px; }
+  .play-top > label b { color: var(--proj); font-size: 20px; margin-left: 6px; }
+  .play input[type="range"] { display: block; width: 100%; height: 40px; margin: 0; accent-color: var(--proj); cursor: pointer; }
+  .opts { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .opts legend { font-weight: 600; font-size: 14.5px; padding: 0; margin-bottom: 6px; }
+  .opts label { position: relative; cursor: pointer; }
+  .opts input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .opts span { display: flex; align-items: center; min-height: 44px; padding: 0 16px; font-size: 14px; font-weight: 600;
+    border: 1px solid var(--rule-2); border-radius: 8px; color: var(--ink-2); }
+  .opts label:hover span { border-color: var(--ink); color: var(--ink); }
+  .opts input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .opts input:focus-visible + span, .play input:focus-visible { outline: 2px solid var(--proj); outline-offset: 2px; border-radius: 8px; }
+  .hbars { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 10px; }
+  .hbars li { margin: 0; display: grid; grid-template-columns: 128px minmax(0, 1fr) 70px; align-items: center; gap: 14px; font-size: 14.5px; }
+  .hbars i { display: block; height: 20px; }
+  .hbars i::before { content: ""; display: block; height: 100%; background: var(--proj);
+    clip-path: inset(0 calc(100% - var(--w, 1) * 100%) 0 0 round 0 4px 4px 0); transition: clip-path .25s ease-out; }
+  .hbars .plain i::before { background: var(--ink-3); }
+  .hbars b { text-align: right; }
+  .play .say { font-size: 18px; line-height: 1.4; }
+  .play .say b { color: var(--proj); }
+  .play .small { margin-top: 8px; font-size: 13.5px; line-height: 1.5; }
+  .log { list-style: none; margin: 16px 0; padding: 0; border-top: 1px solid var(--rule); font-size: 14.5px; }
+  .log li { margin: 0; padding: 9px 0; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 12px; }
+  .log li b { font-weight: 600; }
+  .log li.skip { color: var(--ink-3); text-decoration: line-through; }
+  .log li.skip b { font-weight: 400; }
+  .gate { display: block; width: 100%; min-height: 48px; margin: 6px 0 14px; padding: 0 14px; font: inherit; font-size: 16px; color: var(--ink);
+    background: var(--paper); border: 1px solid var(--ink-3); border-radius: 8px; }
+  .play > label { font-weight: 600; font-size: 14.5px; }
+  .play .say.stop b { color: var(--ink); }
+  @media (max-width: 560px) {
+    .play { padding: 16px; }
+    .tw { padding: 4px 8px; }
+    .tw th, .tw td { padding: 9px 4px; }
+    .tw th { letter-spacing: 0; }
+    .tw td.num { font-size: 12.5px; }
+    pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .hbars li { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+    .hbars i { grid-column: 1 / -1; grid-row: 2; }
+    .log li { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 8px; font-size: 13.5px; }
+  }
+</style>
+</head>
+<body>
+<canvas class="dot-field" aria-hidden="true"></canvas>
+
+<div class="bar">
+  <div class="wrap">
+    <a class="mark" href="https://johnandrei.vercel.app" aria-label="zeref. portfolio home">zeref<span>.</span></a>
+    <div class="brand"><span class="sep">/</span> LLM observability</div>
+    <div class="seg" role="group" aria-label="Reading level">
+      <button type="button" id="m-plain" aria-pressed="true">Simple</button>
+      <button type="button" id="m-expert" aria-pressed="false">Technical</button>
+    </div>
+    <button type="button" class="iconbtn" id="theme" aria-label="Switch colour theme">&#9680;</button>
+  </div>
+</div>
+
+<header class="hero">
+<div class="console">
+  <div class="console-body">
+    <div class="console-side">
+      <div class="hero-kick">
+        <p class="caps lined">A cost dashboard for an AI assistant</p>
+      </div>
+      <h1>LLM observability</h1>
+      <p class="spec it">Python &middot; React &middot; static page</p>
+  <p class="lede side-lede" data-mode="plain">
+    I use an AI coding assistant every day. It keeps a log on my computer but never shows
+    me the total. My program reads that log and says what the work costs, how long I wait
+    and how often a tool fails. I pay a flat subscription, so the dollars are the list
+    price of the same work, not a bill.
+  </p>
+  <p class="lede side-lede" data-mode="expert">
+    A 221-line standard-library script reads JSONL logs, collapses repeated usage lines by
+    message id, prices five kinds of token and writes totals to one static page and six CSV
+    files. Dollars are API list price. I pay a flat subscription.
+  </p>
+
+      <dl class="specs">
+        <div><dt>Replies measured</dt><dd>1,619</dd></div>
+        <div><dt>Tool calls measured</dt><dd>1,940</dd></div>
+        <div><dt>Largest price gap</dt><dd>&lt; $0.000001</dd></div>
+        <div><dt>Automated tests</dt><dd>32</dd></div>
+      </dl>
+      <div class="side-cta">
+        <a class="pill" href="./">Open the live dashboard</a>
+        <p class="small muted">Or read <a href="https://github.com/Zeref538/llm-observability">the source code</a>.</p>
+      </div>
+    </div>
+    <div class="console-main">
+      <p class="caps">What this project shows</p>
+      <p class="display">Three days of AI work, $99.15. <span class="it">Without caching, $641.79.</span></p>
+      <ol class="steps">
+        <li><span class="it">01</span><b>Read</b>The logs already on my computer. Nothing is sent out.</li>
+        <li><span class="it">02</span><b>Count once</b>3,679 log lines become 1,619 replies.</li>
+        <li><span class="it">03</span><b>Publish</b>Totals only. Private text stops the build.</li>
+      </ol>
+      <p class="caps try">Move the slider <span class="it">to see what caching does to one chat</span></p>
+      <div class="play" id="price">
+        <div class="play-top">
+          <label for="msgs">Messages in the chat <b id="msgs-n">20</b>
+            <input type="range" id="msgs" min="1" max="40" value="20">
+          </label>
+          <fieldset class="opts">
+            <legend>Cache kept for</legend>
+            <label><input type="radio" name="keep" value="5" checked><span>5 minutes</span></label>
+            <label><input type="radio" name="keep" value="8"><span>1 hour</span></label>
+          </fieldset>
+        </div>
+        <ul class="hbars">
+          <li class="plain"><span>No caching</span><i id="bar-plain"></i><b id="usd-plain">$5.69</b></li>
+          <li><span>With caching</span><i id="bar-cached" style="--w:.195"></i><b id="usd-cached">$1.11</b></li>
+        </ul>
+        <p class="say" id="price-say" aria-live="polite">Caching makes this chat <b>80% cheaper</b>.</p>
+        <p class="small muted">
+          An example at Opus 5.6 list prices: a 20,000-token first message, then 5,000 new tokens
+          and a 720-token answer each time. My own averages were 4,963 and 720. It assumes no
+          pause longer than the cache lasts.
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+</header>
+
+<div class="page-grid">
+<nav class="rail" aria-label="Chapters"><p class="caps rail-h">Contents</p></nav>
+<main>
+
+<section class="panel-sec" id="dashboard">
+<div class="console">
+  <div class="console-head"><span class="step-no">01</span><span class="caps">The dashboard</span></div>
+  <div class="console-body">
+    <div class="console-side"><div class="side-stick">
+    <h2 data-mode="plain">Ten cards, and six of them have a control to try</h2>
+    <h2 data-mode="expert">A React bento grid over data frozen into the page</h2>
+    </div></div>
+    <div class="console-main">
+
+  <p data-mode="plain">
+    Each card answers one question. You can turn caching off and watch the price climb, drag
+    a slider to the longest wait you would accept, or pick one AI model and see its share of
+    each day. The last block shows the same numbers as plain tables.
+  </p>
+  <p data-mode="expert">
+    <code>build.py</code> writes the totals into the HTML as one JSON constant. React 19
+    components draw them inside MagicBento, a card grid from React Bits that I trimmed. esbuild
+    bundles it all into one classic script, so the page also opens straight from a folder.
+  </p>
+
+  <figure class="doc-fig">
+    <a href="img/dashboard.jpg" class="fig-open"><img src="img/dashboard.jpg" width="1716" height="1028" alt="Top of the dashboard: caching cuts the price by 85%, 176.6M tokens, helper agents at 27% of replies, and a histogram of waiting times" loading="lazy"></a>
+    <figcaption>The top of the page, with caching on.</figcaption>
+  </figure>
+  <figure class="doc-fig">
+    <a href="img/one-model.jpg" class="fig-open"><img src="img/one-model.jpg" width="1716" height="690" alt="The model list with sonnet-5-5 picked and its share marked on the cost per day chart" loading="lazy"></a>
+    <figcaption>One model picked on the left marks its share of each day on the right.</figcaption>
+  </figure>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="panel-sec" id="counting">
+<div class="console">
+  <div class="console-head"><span class="step-no">02</span><span class="caps">Counting</span></div>
+  <div class="console-body">
+    <div class="console-side"><div class="side-stick">
+    <h2 data-mode="plain">Adding up the log gives an answer 2.3 times too high</h2>
+    <h2 data-mode="expert">One reply is logged on several lines that repeat the same usage</h2>
+    </div></div>
+    <div class="console-main">
+
+  <p data-mode="plain">
+    The assistant writes one log line for each part of a reply: a thought, some text, a tool
+    it used. Every one of those lines repeats the token count of the whole reply. A token is a
+    small piece of text, and it is what you pay for. Add up the lines and you pay for the same
+    reply two or three times.
+  </p>
+  <p data-mode="expert">
+    Lines that share a <code>message.id</code> carry the same <code>usage</code> object.
+    <code>parse</code> keys on that id and lets the last line win. Grouping by the line's own
+    id looks right and still counts twice, so a test covers it.
+  </p>
+
+  <div class="play" id="count">
+    <fieldset class="opts">
+      <legend>Six made-up log lines. Add up:</legend>
+      <label><input type="radio" name="count" value="lines" checked><span>Every line</span></label>
+      <label><input type="radio" name="count" value="once"><span>Each reply once</span></label>
+    </fieldset>
+    <ol class="log">
+      <li data-id="A" data-n="12400"><span>Reply A</span><span>thought</span><b>12,400</b></li>
+      <li data-id="A" data-n="12400"><span>Reply A</span><span>text</span><b>12,400</b></li>
+      <li data-id="A" data-n="12400"><span>Reply A</span><span>tool used</span><b>12,400</b></li>
+      <li data-id="B" data-n="13900"><span>Reply B</span><span>text</span><b>13,900</b></li>
+      <li data-id="B" data-n="13900"><span>Reply B</span><span>tool used</span><b>13,900</b></li>
+      <li data-id="C" data-n="15200"><span>Reply C</span><span>text</span><b>15,200</b></li>
+    </ol>
+    <p class="say" id="count-say" aria-live="polite"><b>80,200 tokens</b>, 1.9 times too many.</p>
+  </div>
+
+  <div class="tw"><table>
+    <thead><tr><th>On my real log</th><th class="num">Tokens</th></tr></thead>
+    <tbody>
+      <tr><td>Adding up all 3,679 lines</td><td class="num">408,266,085</td></tr>
+      <tr><td>Counting each of the 1,619 replies once</td><td class="num">176,561,473</td></tr>
+    </tbody>
+  </table></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="panel-sec" id="price-check">
+<div class="console">
+  <div class="console-head"><span class="step-no">03</span><span class="caps">The price</span></div>
+  <div class="console-body">
+    <div class="console-side"><div class="side-stick">
+    <h2 data-mode="plain">Saving the chat cost more than the answers did</h2>
+    <h2 data-mode="expert">Cache writes are 51% of the list price, output is 19%</h2>
+    </div></div>
+    <div class="console-main">
+
+  <p data-mode="plain">
+    The assistant sends the whole chat again with every message. Caching means the provider
+    keeps the part it has already seen. Reading that saved part costs 5% of the normal price.
+    Saving it costs extra: 1.25 times the normal price for five minutes, or 2 times for an hour.
+  </p>
+  <p data-mode="expert">
+    Five prices per model: fresh input, a 5-minute cache write (1.25x input), a 1-hour write
+    (2x), a cache read (0.05x) and output. Those ratios are for Opus 5.6. The price table was typed in from
+    the public page on 22 December 2026, and a model missing from it is reported, not guessed.
+  </p>
+
+  <div class="play">
+    <p class="caps">Where the $99.15 went</p>
+    <ul class="hbars" style="margin-bottom:0">
+      <li><span>Saving to cache</span><i></i><b>$50.55</b></li>
+      <li><span>Reading cache</span><i style="--w:.594"></i><b>$30.01</b></li>
+      <li><span>Answers</span><i style="--w:.368"></i><b>$18.59</b></li>
+      <li><span>New input</span><i style="--w:.004"></i><b>$0.01</b></li>
+    </ul>
+  </div>
+
+  <h3>Checking the price against someone else's total</h3>
+  <p>
+    At the end of a session the assistant writes down its own cost. I compared my price with that
+    number wherever both sides had counted the same tokens. One pair is one session on one model.
+  </p>
+  <div class="tw"><table>
+    <thead><tr><th>Token counts</th><th class="num">Pairs</th><th class="num">Mine</th><th class="num">Theirs</th></tr></thead>
+    <tbody>
+      <tr><td>Same</td><td class="num">36</td><td class="num">$13.5977</td><td class="num">$13.5977</td></tr>
+      <tr><td>Different, left out</td><td class="num">10</td><td class="num">-</td><td class="num">-</td></tr>
+    </tbody>
+  </table></div>
+  <p>
+    The largest gap in the 36 pairs is under $0.000001. The other 10 cannot test the price: their
+    total covers a different part of the session than the log does.
+  </p>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="panel-sec" id="found">
+<div class="console">
+  <div class="console-head"><span class="step-no">04</span><span class="caps">What I found</span></div>
+  <div class="console-body">
+    <div class="console-side"><div class="side-stick">
+    <h2 data-mode="plain">95% of what I sent was a repeat</h2>
+    <h2 data-mode="expert">$99.15 with caching, $641.79 with every prompt token at input price</h2>
+    </div></div>
+    <div class="console-main">
+
+  <div class="headline-num">
+    <span class="x">85%</span>
+    <p>off the list price of 1,619 replies, because repeated text is read from the cache.</p>
+  </div>
+
+  <h3>Helper agents are a quarter of the replies and an eighth of the cost</h3>
+  <p>
+    The assistant can start smaller helpers for side jobs. They wrote 440 of the 1,619 replies
+    (27.2%) and cost $12.61 (12.7%).
+  </p>
+
+  <h3>One tool fails far more than the other</h3>
+  <p>
+    Commands sent to PowerShell failed 16 times out of 42 (38.1%). Commands sent to Bash failed
+    56 times out of 1,040 (5.4%). The two do different jobs and 42 calls is a small sample, so I
+    read this as a reason to look at those 16 errors, not as PowerShell's failure rate.
+  </p>
+
+  <h3>Most waits are short, a few are long</h3>
+  <p data-mode="plain">
+    Half of the replies finished within 3.8 seconds, and 95 out of 100 within 17.3 seconds.
+  </p>
+  <p data-mode="expert">
+    p50 is 3.8 s and p95 is 17.3 s by nearest rank, over 1,484 timed replies. The wait runs from
+    the request line to the last line of the reply. Models got different work, so the per-model
+    waits on the dashboard are not a speed test.
+  </p>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="panel-sec" id="privacy">
+<div class="console">
+  <div class="console-head"><span class="step-no">05</span><span class="caps">Privacy</span></div>
+  <div class="console-body">
+    <div class="console-side"><div class="side-stick">
+    <h2 data-mode="plain">If private text gets through, nothing is published</h2>
+    <h2 data-mode="expert">The build fails on any string that is not on a short allowlist</h2>
+    </div></div>
+    <div class="console-main">
+
+  <p data-mode="plain">
+    My logs hold file names, messages and code. The page should hold only totals. So the last
+    step checks every word it is about to write, and stops if one looks like a path, an email, an
+    id or a sentence.
+  </p>
+  <p data-mode="expert">
+    <code>check_scrubbed</code> walks every key and value. A string must match
+    <code>[A-Za-z0-9_-]{1,32}</code> or one of two fixed labels, and must not hold 12 hex digits in a row.
+    Anything else raises <code>ValueError</code> before any page or CSV is written.
+  </p>
+
+  <div class="play" id="gate">
+    <fieldset class="opts">
+      <legend>Try one of these</legend>
+      <label><input type="radio" name="sample" value="sonnet-5-5"><span>A model name</span></label>
+      <label><input type="radio" name="sample" value="C:\Users\me\notes.txt" checked><span>A path</span></label>
+      <label><input type="radio" name="sample" value="please fix my login page"><span>A sentence</span></label>
+      <label><input type="radio" name="sample" value="0c0ce7cd-1b7a-4ab6-9c39-8a7a1c5d0000"><span>A session id</span></label>
+      <label><input type="radio" name="sample" value="secret-project"><span>A project name</span></label>
+    </fieldset>
+    <label for="gate-text" style="display:block;margin-top:16px">Or type your own. It stays in this page.
+      <input class="gate" id="gate-text" type="text" value="C:\Users\me\notes.txt" autocomplete="off" spellcheck="false">
+    </label>
+    <p class="say stop" id="gate-say" aria-live="polite"><b>Build stops.</b> Nothing is written.</p>
+  </div>
+
+  <p>
+    The last sample shows the limit. A plain word such as a project name looks the same as a model
+    name, so the check lets it through. That is why no published file has a project column.
+  </p>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="panel-sec" id="tests">
+<div class="console">
+  <div class="console-head"><span class="step-no">06</span><span class="caps">How I tested it</span></div>
+  <div class="console-body">
+    <div class="console-side"><div class="side-stick">
+    <h2 data-mode="plain">I broke the code ten ways to see if the tests noticed</h2>
+    <h2 data-mode="expert">Ten hand-made mutations, eight caught, two new tests</h2>
+    </div></div>
+    <div class="console-main">
+
+  <p>
+    A test that has never failed proves little. So I changed the code on purpose, one small mistake
+    at a time, and ran the tests after each one. The first 25 tests caught 8 of the 10 mistakes. I
+    wrote two more tests for the other two.
+  </p>
+  <div class="tw"><table>
+    <thead><tr><th>What is tested</th><th>How</th></tr></thead>
+    <tbody>
+      <tr><td>Counting</td><td>A reply on three lines counts once; broken log lines are skipped</td></tr>
+      <tr><td>Price</td><td>Five prices, a price step for long prompts, one real session total</td></tr>
+      <tr><td>Waits</td><td>A reply with no start time has no wait, not a wait of zero</td></tr>
+      <tr><td>Privacy</td><td>Paths, emails, ids and sentences all stop the build</td></tr>
+      <tr><td>The pages</td><td>The published numbers add up; the slider and the gate on this page match the Python code</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small muted">27 tests in Python and 5 in JavaScript.</p>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="panel-sec" id="limits">
+<div class="console">
+  <div class="console-head"><span class="step-no">07</span><span class="caps">Limits</span></div>
+  <div class="console-body">
+    <div class="console-side"><div class="side-stick">
+    <h2>What three days of one person cannot tell you</h2>
+    </div></div>
+    <div class="console-main">
+
+  <ul>
+    <li><b>Small window.</b> 20 to 22 December 2026, one person. The averages will move.</li>
+    <li><b>Missing waits.</b> 135 replies have no start time in the log. They are left out, not counted as zero.</li>
+    <li><b>No first-word time.</b> The log shows when a reply ended, not when its first word appeared.</li>
+    <li><b>The $641.79 is a what-if.</b> It assumes I would have sent the same messages without caching.</li>
+    <li><b>Some failures are on purpose.</b> A test meant to fail counts as a failed tool call, and so does a call stopped by a safety rule.</li>
+    <li><b>Prices age.</b> They were right on 22 December 2026 and have to be updated by hand.</li>
+  </ul>
+
+  <div class="note warn">
+    <p class="kicker">What I would do next</p>
+    <p style="margin:0">
+      Run it on a schedule and keep the history, so a slow or expensive week shows up as a trend.
+      Then send an alert when a day's cost or wait doubles.
+    </p>
+  </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="panel-sec" id="repro">
+<div class="console">
+  <div class="console-head"><span class="step-no">08</span><span class="caps">Run it</span></div>
+  <div class="console-body">
+    <div class="console-side"><div class="side-stick">
+    <h2>Run it on your own logs</h2>
+    </div></div>
+    <div class="console-main">
+
+  <p>
+    You need Python 3.11 or newer and Claude Code logs in <code>~/.claude/projects</code>. Set
+    <code>CLAUDE_LOGS</code> to read another folder.
+  </p>
+  <pre><code>git clone https://github.com/Zeref538/llm-observability
+cd llm-observability
+# writes docs/index.html, open it after
+python build.py
+
+pip install -r requirements.txt
+python -m pytest</code></pre>
+  <p>Changing how the dashboard looks also needs Node:</p>
+  <pre><code>cd web
+npm ci
+npm test
+# writes docs/app.js
+npm run build</code></pre>
+  <p class="small muted">The build uses only the Python standard library and calls no paid service.</p>
+    </div>
+  </div>
+</div>
+</section>
+
+</main>
+</div>
+
+<section class="closing">
+  <p class="display closing-line">Count each reply once. <span class="it">Then check the price.</span></p>
+</section>
+
+<footer class="site-foot">
+  <div class="wrap foot-grid">
+    <div>
+      <div class="author">
+        <img src="img/john.jpg" alt="" width="56" height="56">
+        <div>
+          <p class="author-name">John Andrei Martinez</p>
+          <p class="author-role">Builds and measures small software projects. This page is one of his case studies.</p>
+          <a class="author-link" href="https://johnandrei.vercel.app">Visit my portfolio</a>
+        </div>
+      </div>
+    </div>
+    <nav aria-label="More">
+      <p class="foot-h">This project</p>
+      <a href="./">Live dashboard</a>
+      <a href="https://github.com/Zeref538/llm-observability">Source code</a>
+      <a href="https://github.com/Zeref538/llm-observability/tree/main/docs/data">Data as CSV</a>
+    </nav>
+    <nav aria-label="Elsewhere">
+      <p class="foot-h">More work</p>
+      <a href="https://johnandrei.vercel.app">Portfolio</a>
+      <a href="https://github.com/Zeref538">GitHub</a>
+    </nav>
+  </div>
+  <div class="foot-strip caps">
+    <span>LLM observability case study</span><span>Python &middot; React &middot; GitHub Pages</span><span>20 to 22 December 2026</span>
+  </div>
+  <div class="wrap foot-base small">
+    Fonts: Schibsted Grotesk, Newsreader and Sora, SIL OFL.
+  </div>
+</footer>
+
+<script>
+/* ---------- live examples ---------- */
+// Dollars for a chat of n messages at Opus 5.6 list prices. `write` is the cache write price per million tokens.
+// web/stats.test.js runs this against totals from build.py.
+function chatCost(n, write) {
+  let cached = 0, plain = 0, sent = 0;
+  for (let k = 0; k < n; k++) {
+    const fresh = k ? 5000 : 20000, answer = 720 * 20;
+    cached += (fresh * write + sent * 0.2 + answer) / 1e6;
+    sent += fresh;
+    plain += (sent * 4 + answer) / 1e6;
+  }
+  return { cached, plain };
+}
+// The same rule as check_scrubbed in build.py.
+function allowed(text) {
+  return /^(?:[A-Za-z0-9_-]{1,32}|main chat|Connected tools)$/.test(text) && !/[0-9a-fA-F]{12}/.test(text);
+}
+
+const $ = (id) => document.getElementById(id);
+const picked = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
+
+function showPrice() {
+  const n = +$("msgs").value, { cached, plain } = chatCost(n, +picked("keep")), top = Math.max(cached, plain);
+  const off = Math.round((1 - cached / plain) * 100);
+  $("msgs-n").textContent = n;
+  $("bar-plain").style.setProperty("--w", plain / top);
+  $("bar-cached").style.setProperty("--w", cached / top);
+  $("usd-plain").textContent = "$" + plain.toFixed(2);
+  $("usd-cached").textContent = "$" + cached.toFixed(2);
+  $("price-say").innerHTML = `Caching makes this chat <b>${Math.abs(off)}% ${off < 0 ? "dearer" : "cheaper"}</b>.` +
+    (off < 0 ? " It pays to save the text, then barely reuses it." : "");
+}
+$("price").addEventListener("input", showPrice);
+
+function showCount() {
+  const rows = [...document.querySelectorAll(".log li")], once = picked("count") === "once";
+  const last = new Map(rows.map((li) => [li.dataset.id, li]));   // the last line per reply wins
+  const sum = (list) => list.reduce((t, li) => t + +li.dataset.n, 0);
+  rows.forEach((li) => li.classList.toggle("skip", once && last.get(li.dataset.id) !== li));
+  const real = sum([...last.values()]), all = sum(rows);
+  $("count-say").innerHTML = once ? `<b>${real.toLocaleString("en-US")} tokens</b>, the real total.`
+    : `<b>${all.toLocaleString("en-US")} tokens</b>, ${(all / real).toFixed(1)} times too many.`;
+}
+$("count").addEventListener("input", showCount);
+
+function showGate() {
+  const ok = allowed($("gate-text").value);
+  $("gate-say").classList.toggle("stop", !ok);
+  $("gate-say").innerHTML = ok ? "<b>Allowed.</b> This would be published." : "<b>Build stops.</b> Nothing is written.";
+}
+$("gate").addEventListener("input", (e) => {
+  if (e.target.name === "sample") $("gate-text").value = e.target.value;
+  else document.querySelectorAll('input[name="sample"]').forEach((r) => { r.checked = r.value === e.target.value; });
+  showGate();
+});
+showPrice(); showCount(); showGate();   // a reload can bring back old control values
+
+/* ---------- controls ---------- */
+const root = document.documentElement;
+function setView(v) {
+  root.dataset.view = v;
+  document.getElementById("m-plain").setAttribute("aria-pressed", v === "plain");
+  document.getElementById("m-expert").setAttribute("aria-pressed", v === "expert");
+  try { localStorage.setItem("llmobs-view", v); } catch (e) {}
+}
+document.getElementById("m-plain").addEventListener("click", () => setView("plain"));
+document.getElementById("m-expert").addEventListener("click", () => setView("expert"));
+
+document.getElementById("theme").addEventListener("click", () => {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const cur = root.dataset.theme || (dark ? "dark" : "light");
+  const next = cur === "dark" ? "light" : "dark";
+  root.dataset.theme = next;
+  try { localStorage.setItem("llmobs-theme", next); } catch (e) {}
+});
+
+try {
+  const v = localStorage.getItem("llmobs-view"); if (v) setView(v);
+  const t = localStorage.getItem("llmobs-theme"); if (t) root.dataset.theme = t;
+} catch (e) {}
+
+// Chapter rail: built from each section's label, current one highlighted.
+(() => {
+  const rail = document.querySelector(".rail");
+  const secs = [...document.querySelectorAll("main section[id]")];
+  const links = secs.map(sec => {
+    const no = sec.querySelector(".console-head .step-no");
+    const title = sec.querySelector(".console-head .caps");
+    if (!no || !title) return null;
+    const a = document.createElement("a");
+    a.href = "#" + sec.id;
+    a.innerHTML = `<span>${no.textContent.trim()}</span>${title.textContent.trim()}`;
+    rail.appendChild(a);
+    return [sec, a];
+  }).filter(Boolean);
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    links.forEach(([sec, a]) => a.setAttribute("aria-current", sec === e.target));
+  }), { rootMargin: "-45% 0px -50% 0px" });
+  links.forEach(([sec]) => io.observe(sec));
+})();
+
+// Border glow: same maths as the portfolio's BorderGlow.jsx, one listener for every card.
+document.querySelectorAll(".console").forEach(card => {
+  card.prepend(Object.assign(document.createElement("span"), { className: "edge-light" }));
+  card.addEventListener("pointermove", e => {
+    const r = card.getBoundingClientRect();
+    const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;
+    // 0 at the centre, 1 on the edge, whichever edge is nearer in proportion
+    const edge = Math.min(Math.max(Math.abs(dx) / (r.width / 2), Math.abs(dy) / (r.height / 2)), 1);
+    let angle = Math.atan2(dy, dx) * 180 / Math.PI + 90;
+    if (angle < 0) angle += 360;
+    card.style.setProperty("--edge", (edge * 100).toFixed(1));
+    card.style.setProperty("--angle", angle.toFixed(1) + "deg");
+  });
+});
+
+// Dot field: a grid of dots that grow, turn clay and lean toward the pointer.
+// Same approach as the portfolio's ParticleField.jsx; sleeps when the pointer is still.
+(() => {
+  const canvas = document.querySelector(".dot-field");
+  const ctx = canvas.getContext("2d");
+  const dpr = Math.min(devicePixelRatio || 1, 2), GAP = 22, RADIUS = 140;
+  let dots = [], mouse = { x: -9999, y: -9999 }, raf = null, idle = 0, colours;
+  const readColours = () => {
+    const cs = getComputedStyle(document.documentElement);
+    colours = { dot: cs.getPropertyValue("--dot").trim() || "rgba(28,25,23,.13)",
+                hot: cs.getPropertyValue("--proj").trim() || "#b0401f" };
+  };
+  const build = () => {
+    canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    dots = [];
+    for (let x = GAP / 2; x < innerWidth; x += GAP)
+      for (let y = GAP / 2; y < innerHeight; y += GAP) dots.push({ ox: x, oy: y, x, y });
+  };
+  const draw = () => {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    let moving = false;
+    for (const d of dots) {
+      const dx = mouse.x - d.ox, dy = mouse.y - d.oy, dist = Math.hypot(dx, dy);
+      const t = dist < RADIUS ? 1 - dist / RADIUS : 0;           // 0 far away, 1 under the pointer
+      const tx = d.ox + dx * 0.08 * t, ty = d.oy + dy * 0.08 * t;
+      d.x += (tx - d.x) * 0.2; d.y += (ty - d.y) * 0.2;
+      if (Math.abs(tx - d.x) > 0.05 || Math.abs(ty - d.y) > 0.05) moving = true;
+      const size = 2 + t * 2;
+      ctx.globalAlpha = t ? 0.35 + t * 0.65 : 1;
+      ctx.fillStyle = t ? colours.hot : colours.dot;
+      ctx.beginPath(); ctx.arc(d.x, d.y, size / 2, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    idle = mouse.x === -9999 && !moving ? idle + 1 : 0;
+    raf = idle > 30 ? null : requestAnimationFrame(draw);
+  };
+  const wake = () => { if (raf === null) raf = requestAnimationFrame(draw); };
+  readColours(); build(); draw();
+  addEventListener("resize", () => { build(); wake(); });
+  // theme switch changes the colours: re-read them
+  new MutationObserver(() => { readColours(); wake(); })
+    .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;   // static dots only
+  addEventListener("pointermove", e => { mouse.x = e.clientX; mouse.y = e.clientY; wake(); }, { passive: true });
+  document.addEventListener("pointerleave", () => { mouse.x = mouse.y = -9999; });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+})();
+</script>
+</body>
+</html>
