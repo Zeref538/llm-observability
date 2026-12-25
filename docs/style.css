@@ -9,6 +9,7 @@ html { overflow-x: clip; accent-color: var(--proj); caret-color: var(--proj); sc
 ::selection { background: var(--proj); color: var(--paper); }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 400 16px/1.5 "Schibsted Grotesk", system-ui, sans-serif; }
 main, .top, footer { max-width: 1160px; margin: 0 auto; padding: 0 20px; }
+#root { min-height: 100vh; } /* keeps the footer from jumping when the charts arrive */
 p, ul, dl, dd, fieldset { margin: 0; padding: 0; border: 0; }
 ul { list-style: none; }
 a { color: inherit; text-underline-offset: 3px; }

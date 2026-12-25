@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LLM usage: cost, speed and failures</title>
 <meta name="description" content="What my coding assistant calls cost at list price, how long they take and how often they fail, measured from local logs.">
+<link rel="canonical" href="https://zeref538.github.io/llm-observability/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zeref538.github.io/llm-observability/">
+<meta property="og:title" content="LLM usage: cost, speed and failures">
+<meta property="og:description" content="What my coding assistant calls cost at list price, how long they take and how often they fail, measured from local logs.">
+<meta property="og:image" content="https://zeref538.github.io/llm-observability/img/dashboard.jpg">
+<meta property="og:image:width" content="1716">
+<meta property="og:image:height" content="1028">
+<meta property="og:image:alt" content="Dashboard with cost, speed and failures of AI coding calls">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"LLM usage: cost, speed and failures","description":"What my coding assistant calls cost at list price, how long they take and how often they fail, measured from local logs.","url":"https://zeref538.github.io/llm-observability/","image":"https://zeref538.github.io/llm-observability/img/dashboard.jpg","inLanguage":"en","author":{"@type":"Person","name":"John Andrei Martinez","url":"https://johnandrei.vercel.app/"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0c12'/%3E%3Crect width='63' height='63' x='0.5' y='0.5' rx='13.5' fill='none' stroke='%238b5cf6' stroke-opacity='0.45'/%3E%3Ctext x='30' y='45' font-family='ui-monospace, Consolas, monospace' font-size='38' font-weight='700' text-anchor='middle' fill='%23e6edf3'%3Ez%3C/text%3E%3Ccircle cx='47' cy='42' r='4.5' fill='%238b5cf6'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="style.css">
@@ -12,7 +23,10 @@
 <body>
 <header class="top"><p><a href="https://johnandrei.vercel.app">zeref.</a> / llm-observability</p><p id="spec"></p></header>
 <main>
-  <div id="root"></div>
+  <div id="root">
+    <h1>What my AI coding assistant costs, and how fast it answers</h1>
+    <p>Cost at list price, waiting time and failures of every call, measured from the logs on my own computer.</p>
+  </div>
   <noscript><p>This page draws its charts with JavaScript. The numbers are here as CSV: <a href="data/daily.csv">daily</a>, <a href="data/models.csv">models</a>, <a href="data/cost_split.csv">cost</a>, <a href="data/latency.csv">waits</a>, <a href="data/tools.csv">tools</a>.</p></noscript>
 </main>
 <footer>
